@@ -281,6 +281,30 @@ def _paengi_kwonji():
     return K
 
 
+def scrapes_paengi_raw():
+    """팽이 균긁기 줄 단위 원자료: 배양소관리(배양센터)가 기본, 그 마지막 날짜 뒤는 재배일보(재배 관리자)로 잇는다 (v1.41.0).
+    경보·월별 불량률·일일 확인·보고서처럼 '최근 것'을 보는 곳에서 쓴다 — 배양소관리의 균긁기·권지 시트는 2026-11 내내 비어 있었다.
+    열은 cult_scrape_paengi 와 같다(긁기일·접종일·배양출고·불량·균긁기량·방·탱크…). 방은 숫자."""
+    P = etl_logs.load("cult_scrape_paengi")
+    S = etl_logs.load("kwon_scrape_paengi")
+    if not S.empty and "긁기일" in S:
+        S = S.dropna(subset=["긁기일"])
+        new = S[S["긁기일"] > P["긁기일"].max()] if (not P.empty and P["긁기일"].notna().any()) else S
+        if len(new):
+            P = pd.concat([P, new.drop(columns=[c for c in ("비고",) if c in new])], ignore_index=True) if not P.empty else new.copy()
+    if not P.empty and "방" in P:
+        P = P.copy(); P["방"] = pd.to_numeric(P["방"], errors="coerce")
+    return P
+
+
+def kwonji_paengi_raw():
+    """팽이 권지 줄 단위 원자료: 배양소관리 + (그 마지막 날짜 뒤) 재배일보 (v1.41.0). 열은 cult_kwonji 와 같다."""
+    try:
+        return _paengi_kwonji()
+    except Exception:
+        return etl_logs.load("cult_kwonji")
+
+
 def paengi_chain():
     """권지 일지 기준 사슬: 접종 → 균긁기(발이실 입상) → 권지(생육실 입실) → 수확."""
     K = _paengi_kwonji()
@@ -893,7 +917,7 @@ def ss_monthly(B=None):
 
 
 def cult_monthly():
-    J = etl_logs.load("cult_inoc"); P = etl_logs.load("cult_scrape_paengi"); S = etl_logs.load("cult_scrape_ss"); K = etl_logs.load("cult_kwonji")
+    J = etl_logs.load("cult_inoc"); P = scrapes_paengi_raw(); S = etl_logs.load("cult_scrape_ss"); K = kwonji_paengi_raw()
     rows = []
 
     def add(df, dcol, bad, den, label):
@@ -1267,10 +1291,10 @@ def anomalies(env=None, days=14, ref_date=None):
     # 6. 배양 불량률 (최근 4주, 주 단위)
     hm = R.get("scrape_high_mult", 3)
     for name, key, lim in (("균긁기불량(팽이)", "cult_scrape_paengi", R["scrape_bad_paengi"]), ("균긁기불량(새송이)", "cult_scrape_ss", R["scrape_bad_ss"])):
-        d = etl_logs.load(key)
+        d = scrapes_paengi_raw() if key == "cult_scrape_paengi" else etl_logs.load(key)      # 팽이는 재배일보로 이은 자료 (v1.41.0)
         if d.empty:
             continue
-        d = d[(d["긁기일"] > today - pd.Timedelta(days=28)) & (d["긁기일"] <= today)]
+        d = d[(d["긁기일"] > today - pd.Timedelta(days=28)) & (d["긁기일"] <= today)].copy()
         if d.empty:
             continue
         d["wk"] = d["긁기일"].dt.to_period("W").dt.start_time
@@ -1279,9 +1303,9 @@ def anomalies(env=None, days=14, ref_date=None):
             rate = 100 * r.bad / r.out if r.out else 0
             if rate > lim:
                 add("높음" if rate >= hm * lim else "중간", name, "배양실", wk, f"{wk.date()} 주 불량률 {rate:.2f}% ({int(r.bad):,}/{int(r.out):,}병, 기준 {lim}%)", round(rate, 2))
-    d = etl_logs.load("cult_kwonji")
+    d = kwonji_paengi_raw()
     if not d.empty:
-        d = d[(d["권지일"] > today - pd.Timedelta(days=28)) & (d["권지일"] <= today)]
+        d = d[(d["권지일"] > today - pd.Timedelta(days=28)) & (d["권지일"] <= today)].copy()
         if not d.empty:
             d["wk"] = d["권지일"].dt.to_period("W").dt.start_time
             g = d.groupby("wk").agg(out=("입상량", "sum"), bad=("불량", "sum"))
@@ -2470,7 +2494,7 @@ def retort_vs_scrape():
         g = g.merge(J, left_on="접종일", right_on="일자", how="left").drop(columns=["일자"])
     parts = []
     for name, crop in (("cult_scrape_paengi", "팽이"), ("cult_scrape_ss", "새송이")):
-        P = etl_logs.load(name)
+        P = scrapes_paengi_raw() if crop == "팽이" else etl_logs.load(name)
         if not P.empty:
             q = P.dropna(subset=["접종일"]).groupby("접종일").agg(배양출고=("배양출고", "sum"), 긁기불량=("불량", "sum"), 긁기일=("긁기일", "min")).reset_index()
             q["품목_긁기"] = crop; parts.append(q)
@@ -2486,12 +2510,28 @@ def retort_vs_scrape():
     return g.sort_values("살균일", ascending=False).reset_index(drop=True)
 
 # ───────────────────────── 일일 작업 확인표 ─────────────────────────
+def _scrape_rooms(g):
+    """균긁기 줄들의 방 표시. 재배일보에 '2-8'·'1동3'처럼 적힌 것은 발이실이 아니라 새송이 재배사로 들어간 팽이(전환 방)다 (v1.41.0)."""
+    out = []
+    for raw, no in zip(g["방_raw"] if "방_raw" in g else [None] * len(g), g["방"] if "방" in g else [None] * len(g)):
+        t = str(raw).strip() if raw is not None and str(raw) not in ("", "nan", "None") else ""
+        if t and re.search(r"\d\s*(?:-|동)\s*\d", t):
+            lab = "재배사 " + re.sub(r"\s*(?:번|호)\s*$", "", re.sub(r"\s*동\s*", "-", t))
+        elif pd.notna(no):
+            lab = str(int(no))
+        else:
+            lab = t
+        if lab and lab not in out:
+            out.append(lab)
+    return ", ".join(out)
+
+
 CHECK_ITEMS = [  # (구분, 항목, 데이터셋, 날짜열, 값 만들기, 요일 기대 규칙 키)
     ("배양센터", "입병·살균", "bottling", "date", lambda g: f"{g['crop'].iloc[0]} {g['bottles'].sum():,.0f}병 · {int(g['batches'].sum())}솥" if len(g) else None),
     ("배양센터", "살균솥 기록", "cycles", "d", lambda g: f"배지 {(g['구분']=='배지').sum()} · 액탱크 {(g['구분']=='액탱크').sum()}" + (f" · 이상 {(g['구분']=='이상').sum()}" if (g['구분']=='이상').any() else "") if len(g) else None),
     ("배양센터", "접종", "cult_inoc", "일자", lambda g: " / ".join(f"{r.품목} {r.접종량:,.0f}병(손실 {r.손실:.0f})" for r in g.itertuples()) if len(g) else None),
     ("배양센터", "액탱크 제조", "spawn_tanks", "일시", lambda g: ", ".join(f"{r.품종} 탱크{int(r.탱크NO) if pd.notna(r.탱크NO) else '?'}" for r in g.itertuples()) if len(g) else None),
-    ("배양센터", "팽이 균긁기", "cult_scrape_paengi", "긁기일", lambda g: f"{g['배양출고'].sum():,.0f}병 → 발이실 {', '.join(map(str, g['방'].dropna().astype(int).unique())) if '방' in g else ''} · 불량 {100*g['불량'].sum()/g['배양출고'].sum():.2f}%" if len(g) and g['배양출고'].sum() > 0 else None),
+    ("배양센터", "팽이 균긁기", "cult_scrape_paengi", "긁기일", lambda g: f"{g['배양출고'].sum():,.0f}병 → 발이실 {_scrape_rooms(g)} · 불량 {100*g['불량'].sum()/g['배양출고'].sum():.2f}%" if len(g) and g['배양출고'].sum() > 0 else None),
     ("배양센터", "새송이 균긁기", "cult_scrape_ss", "긁기일", lambda g: f"{g['배양출고'].sum():,.0f}병 → {', '.join(map(str, g['방_raw'].dropna().unique())) if '방_raw' in g else ''} · 불량 {100*g['불량'].sum()/g['배양출고'].sum():.2f}%" if len(g) and g['배양출고'].sum() > 0 else None),
     ("배양센터", "권지(생육실 입실)", "cult_kwonji", "권지일", lambda g: ", ".join(f"발이실{int(r.발이실)}→생육실{int(r.생육실)} {r.입상량:,.0f}병" for r in g.itertuples() if pd.notna(r.생육실)) if len(g) else None),
     ("팽이", "생산일지(입상·생산)", "paengi_daily", "date", lambda g: f"생산 {g['total_kg'].sum():,.0f}kg · 입상 {g['ipsang'].sum():,.0f}병 (발이실 {g['balsil'].iloc[0]}, 생육실 {g['saengsil'].iloc[0]})" if len(g) and (g['total_kg'].sum() > 0 or g['ipsang'].sum() > 0) else None),
@@ -2532,6 +2572,9 @@ def _check_sources():
     src = {}
     for name in ("bottling", "cult_inoc", "spawn_tanks", "cult_scrape_paengi", "cult_scrape_ss", "cult_kwonji", "paengi_daily", "paengi_harvest", "ss_daily"):
         src[name] = etl_logs.load(name)
+    # 팽이 균긁기·권지는 배양소관리에 아직 안 적힌 날을 재배일보로 잇는다 (v1.41.0)
+    src["cult_scrape_paengi"] = scrapes_paengi_raw()
+    src["cult_kwonji"] = kwonji_paengi_raw()
     L = etl_logs.load("ledger")
     if not L.empty:
         L = L[L["kg"].fillna(0) > 0]
@@ -2546,7 +2589,7 @@ def _check_sources():
     if not E.empty:
         E = E[E["rows"] > 0] if "rows" in E else E
     src["env"] = E
-    src["loads"] = etl_logs.load("loads")
+    src["loads"] = loads_all()
     return src
 
 
@@ -2605,6 +2648,74 @@ def daily_checklist(date, days=7, src=None, today=None):
     return pd.DataFrame(rows), expect, state
 
 # ───────────────────────── 솥 단위 입병 기록 ↔ 살균 사이클 ─────────────────────────
+def _balsil_no(v):
+    """솥 기록의 발이실 칸 → 발이실 번호. '2동8'·'1-3'(새송이 재배사로 들어간 전환 방)은 발이실이 아니므로 빈칸 (v1.41.0)."""
+    t = str(v).strip() if v is not None else ""
+    m = re.fullmatch(r"(\d+)(?:\.0)?\s*(?:번|호|실)?", t)
+    return float(m.group(1)) if m else np.nan
+
+
+_LOADS_STAGE = (("입상수량", "sum"), ("권지수량", "sum"), ("수확일", "count"), ("접종온도", "count"))
+
+
+def loads_all():
+    """솥 단위 입병 기록 = 정규철 재배관리(loads) + 권석현 팽이재배일보 종합관리(kwon_loads) (v1.41.0).
+    정규철 이사 퇴사로 재배관리 파일은 2026-10-31 입병분(균긁기는 10/5, 권지 9/16, 수확 9/3 입병분)에서 멈췄다.
+    두 파일은 같은 서식이고 2026년 717솥이 모두 짝지어진다. 입병일(하루 4솥) 단위로 한쪽을 통째로 고른다 —
+    균긁기·권지 칸은 '그날 행 중 아무 행'에 적는 것이라 칸 단위로 섞으면 병 수가 두 번 들어간다.
+      · 재배관리에 그날 기록이 없으면 재배일보
+      · 재배관리에는 비어 있는데 재배일보에는 있는 단계(균긁기 입상·권지·수확·접종온도)가 있으면 재배일보
+      · 그 밖(재배관리가 다 채워진 예전 날짜)은 재배관리 그대로
+    '출처' 열 = 재배관리 / 재배일보."""
+    J = etl_logs.load("loads")
+    K = etl_logs.load("kwon_loads")
+    if K is None or K.empty:
+        return J.assign(출처="재배관리") if not J.empty else J
+    K = K[K["crop"] == "팽이"].copy() if "crop" in K else K.copy()
+    if J.empty:
+        return K.assign(출처="재배일보")
+    Jp = J[J["crop"] == "팽이"]
+
+    def stage(D):
+        g = D.groupby("입병일")
+        return pd.DataFrame({c: (pd.to_numeric(D[c], errors="coerce").groupby(D["입병일"]).sum() if how == "sum" else g[c].count())
+                             for c, how in _LOADS_STAGE if c in D})
+    a, b = stage(Jp), stage(K)
+    use_k = set(b.index) - set(a.index)
+    both = a.index.intersection(b.index)
+    if len(both):
+        aa, bb = a.loc[both].fillna(0), b.loc[both].fillna(0)
+        more = pd.Series(False, index=both)
+        for c in aa.columns.intersection(bb.columns):
+            more |= (aa[c] <= 0) & (bb[c] > 0)
+        if "입상수량" in aa and "입상수량" in bb:          # 균긁기를 이틀에 나눠 넣는데 재배관리에는 첫날 몫만 적힌 날
+            more |= bb["입상수량"] > aa["입상수량"] + 1000
+        use_k |= set(both[more.values])
+    out = pd.concat([J[~((J["crop"] == "팽이") & J["입병일"].isin(use_k))].assign(출처="재배관리"),
+                     K[K["입병일"].isin(use_k)].assign(출처="재배일보")], ignore_index=True)
+    return out.sort_values(["crop", "입병일", "입병순번"]).reset_index(drop=True)
+
+
+def loads_status(today=None, crop="팽이"):
+    """솥 단위 기록이 어디까지 들어와 있는지 — 접종 배지온도·살균 지연 경고는 이 기록이 있어야 판정한다 (v1.41.0).
+    반환 {"입병": 마지막 입병일, "접종온도": 접종온도가 적힌 마지막 접종일, "끊김일": 오늘 − 마지막 입병일(일), "끊김": 기준 넘김 여부, "출처": 마지막 줄의 출처}"""
+    now = pd.Timestamp(today).normalize() if today is not None else pd.Timestamp.today().normalize()
+    L = loads_all()
+    out = {"입병": None, "접종온도": None, "끊김일": None, "끊김": True, "출처": None}
+    if L is None or L.empty:
+        return out
+    X = L[(L["crop"] == crop) & (pd.to_datetime(L["입병일"]) <= now)]
+    X = X[pd.to_numeric(X.get("살균수량"), errors="coerce").fillna(0) > 0] if "살균수량" in X else X
+    if X.empty:
+        return out
+    last = pd.to_datetime(X["입병일"]).max()
+    it = X[pd.to_numeric(X["접종온도"], errors="coerce").notna()] if "접종온도" in X else X.iloc[0:0]
+    out.update({"입병": last, "접종온도": pd.to_datetime(it["접종일"]).max() if len(it) else None, "끊김일": int((now - last).days),
+                "끊김": (now - last).days > int(C.RULES.get("loads_stale_days", 6)),
+                "출처": X.loc[pd.to_datetime(X["입병일"]) == last, "출처"].iloc[0] if "출처" in X else None})
+    return out
+
+
 def _fix_load_rates(L):
     """종합관리 loads 의 불량률을 기록 행 단위로 다시 계산 (제자리). 균긁기 칸은 솥별이 아니라 '그날 병을 어느 발이실에 몇 병 넣었나'이다."""
     if "긁기불량" not in L:
@@ -2660,10 +2771,10 @@ def loads_daily(L):
 
 
 def loads_with_cycles():
-    """정규철 종합관리의 솥 단위 입병 기록(loads)에 같은 날·같은 살균기의 살균 사이클을 붙인다.
+    """재배 관리자 종합관리의 솥 단위 입병 기록(loads_all — 정규철 재배관리 + 권석현 재배일보)에 같은 날·같은 살균기의 살균 사이클을 붙인다.
     한 살균기가 하루 두 번 돌면 입병 종료 시각 뒤에 시작한 사이클 중 가장 가까운 것을 짝짓는다."""
     from . import etl_retort
-    L = etl_logs.load("loads")
+    L = loads_all()
     if L.empty:
         return pd.DataFrame()
     L = L.copy()
@@ -2704,7 +2815,7 @@ def paengi_batch_pots(L, ipsang, balsil):
     if L is None or L.empty:
         return pd.DataFrame(), pd.DataFrame()
     P = L[L.crop == "팽이"].copy()
-    P["발이실n"] = pd.to_numeric(P["발이실"].astype(str).str.extract(r"(\d+)")[0], errors="coerce")
+    P["발이실n"] = P["발이실"].map(_balsil_no)
     ev = P[(pd.to_datetime(P["균긁기일"]) == pd.Timestamp(ipsang)) & (P["발이실n"] == balsil)].copy()
     if ev.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -2723,7 +2834,7 @@ def loads_stage_for_paengi(K):
     if L.empty or K.empty:
         return K
     P = L[L.crop == "팽이"].copy()
-    P["발이실n"] = pd.to_numeric(P["발이실"].astype(str).str.extract(r"(\d+)")[0], errors="coerce")
+    P["발이실n"] = P["발이실"].map(_balsil_no)
     P["_d"] = pd.to_datetime(P["균긁기일"])
     rows = []
     for _, b in K.iterrows():
@@ -2781,9 +2892,43 @@ def batch_materials(month, crop="팽이"):
     return " · ".join(parts) + f" (총 {tot:,.0f}kg)", per, n
 
 
+def sales_from_ledger(skip=None, today=None):
+    """포장실 생산 상세일지 '입출고내역'의 출고 줄 합계 → 월 매출 (v1.41.0).
+    재배관리 매출분석 시트(정규철)는 이 장부를 달마다 옮겨 적은 것이다 — 2026-01~09 출고 kg·금액이 같다(금액 차이 0.3% 이내).
+    skip = 이미 있는 (작물, 월) 은 빼고, 끝난 달만 낸다. '단가미입력%' = 출고 줄 가운데 금액이 아직 0 인 kg 비율(경락가가 늦게 적힌다 — 평소 2~3%)."""
+    G = etl_logs.load("ledger")
+    if G.empty or "type" not in G:
+        return pd.DataFrame()
+    now = pd.Timestamp(today) if today is not None else pd.Timestamp.today()
+    O = G[(G["type"] == "출고") & G["month"].notna() & (G["month"] < now.strftime("%Y-%m"))].copy()
+    if O.empty:
+        return pd.DataFrame()
+    O["kg"] = pd.to_numeric(O["kg"], errors="coerce").fillna(0); O["amt"] = pd.to_numeric(O["amt"], errors="coerce").fillna(0)
+    O["_nokg"] = O["kg"].where(O["amt"] <= 0, 0)
+    g = O.groupby(["crop", "month"]).agg(출고kg=("kg", "sum"), 매출원=("amt", "sum"), _nokg=("_nokg", "sum")).reset_index()
+    g = g[(g["출고kg"] > 0) & (g["매출원"] > 0)]
+    if skip:
+        g = g[[(c, m) not in skip for c, m in zip(g["crop"], g["month"])]]
+    if g.empty:
+        return pd.DataFrame()
+    g["단가kg"] = g["매출원"] / g["출고kg"]
+    g["단가박스"] = (g["단가kg"] * 5.1).where(g["crop"] == "팽이")        # 매출분석 시트와 같은 셈(팽이 한 박스 5.1kg)
+    g["단가미입력%"] = (100 * g["_nokg"] / g["출고kg"]).round(1)
+    return g.drop(columns=["_nokg"]).assign(출처="상세일지")
+
+
 def sales_monthly():
-    """월별 매출·출고 (정규철 매출분석) + 원가(cost_monthly) → 병당 매출·원가·마진."""
+    """월별 매출·출고 + 원가(cost_monthly) → 병당 매출·원가·마진.
+    매출은 재배관리 매출분석 시트(정규철, 2026-09 까지)가 기본, 그 뒤 달은 포장실 상세일지 출고 합계로 잇는다 (v1.41.0)."""
     S = etl_logs.load("sales")
+    if not S.empty:
+        S = S.assign(출처="매출분석")
+    try:
+        X = sales_from_ledger(skip=set(zip(S["crop"], S["month"])) if not S.empty else None)
+    except Exception:
+        X = pd.DataFrame()
+    if not X.empty:
+        S = pd.concat([S, X], ignore_index=True) if not S.empty else X
     if S.empty:
         return pd.DataFrame()
     S = S.rename(columns={"month": "월", "crop": "작물"})
@@ -2794,6 +2939,10 @@ def sales_monthly():
     if cost is not None and not cost.empty:
         S = S.merge(cost[["월", "작물", "입병수", "합계"]].rename(columns={"합계": "병당원가"}), on=["월", "작물"], how="left")
         S["병당매출"] = S["매출원"] / S["입병수"]
+        # 입병을 그만두는 달(2026-10 새송이: 입병 3.5만 병, 출하는 그대로)은 '매출 ÷ 그 달 입병수'가 뜻이 없다 → 빈칸 (v1.41.0)
+        S = S.sort_values(["작물", "월"]).reset_index(drop=True)
+        _med = S.groupby("작물")["입병수"].transform(lambda x: x.shift(1).rolling(6, min_periods=3).median())
+        S.loc[S["입병수"] < 0.3 * _med, "병당매출"] = np.nan
         S["병당마진"] = S["병당매출"] - S["병당원가"]
         S["월원가"] = S["병당원가"] * S["입병수"]
     S["연"] = S["월"].str[:4]; S["월n"] = S["월"].str[5:].astype(int)

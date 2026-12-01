@@ -168,6 +168,13 @@ def compose(ref_date=None, cfg=None):
             lines.append(f"- {r['방']}: {r['내용']}")
     else:
         lines.append("■ 살균솥: 이상 없음")
+    # 솥 단위 입병 기록이 끊겨 있으면 '입병 끝 → 살균 시작 대기'는 판정하지 못한 것이다 — 조용히 '이상 없음'으로 두지 않는다 (v1.41.0)
+    try:
+        ls = A.loads_status(today)
+        if ls.get("끊김"):
+            lines.append("  ※ 솥 단위 입병 기록이 " + (f"{ls['입병']:%m/%d} 입병분에서 끊김" if ls.get("입병") is not None else "없음") + " — 살균 대기·접종 배지온도는 확인 못 함")
+    except Exception:
+        pass
     if len(cool):
         lines.append(f"■ 냉각실 {len(cool)}건")
         for _, r in cool.head(4).iterrows():

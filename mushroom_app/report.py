@@ -352,7 +352,12 @@ def build_weekly(week_end, pm, K, B, an, env, cycles, ph_daily=None, ss_daily=No
     kw = K[K["완결"] & (pd.to_datetime(K["수확시작"]) >= start) & (pd.to_datetime(K["수확시작"]) <= end)] if K is not None and not K.empty else pd.DataFrame()
     cw = cycles[(pd.to_datetime(cycles["start"]) >= start) & (pd.to_datetime(cycles["start"]) < end + pd.Timedelta(days=1))] if cycles is not None and not cycles.empty else pd.DataFrame()
     aw = an[(pd.to_datetime(an["날짜"]) >= start) & (pd.to_datetime(an["날짜"]) <= end)] if an is not None and not an.empty else pd.DataFrame()
-    P = etl_logs.load("cult_scrape_paengi"); Pw = win(P, "긁기일"); Pp = win_prev(P, "긁기일")
+    try:        # 배양소관리에 아직 안 적힌 날은 재배일보로 이은 자료 (v1.41.0)
+        from . import analysis as _A2
+        P = _A2.scrapes_paengi_raw()
+    except Exception:
+        P = etl_logs.load("cult_scrape_paengi")
+    Pw = win(P, "긁기일"); Pp = win_prev(P, "긁기일")
     rate = lambda d: 100 * d["불량"].sum() / d["배양출고"].sum() if len(d) and d["배양출고"].sum() > 0 else np.nan
     with PdfPages(pdf_buf) as pdf:
         fig = plt.figure(figsize=A4)

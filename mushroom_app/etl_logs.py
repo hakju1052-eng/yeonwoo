@@ -16,7 +16,7 @@ STATE = os.path.join(C.CACHE_DIR, "logs_state.json")
 DATASETS = ["paengi_daily", "paengi_harvest", "paengi_qc", "ss_daily", "ss_events", "ss_kgcat",
             "ss_room_pack", "ss_room_in", "ss_room_qc",
             "cult_inoc", "cult_scrape_paengi", "cult_scrape_ss", "cult_kwonji",
-            "kwon_scrape_paengi", "kwon_kwonji",
+            "kwon_scrape_paengi", "kwon_kwonji", "kwon_loads",
             "bottling", "materials", "materials_block", "electric", "fuel", "ledger",
             "spawn_tanks", "tank_daily", "loads", "sales", "repairs", "repair_costs"]
 
@@ -435,7 +435,7 @@ def _keep_file_month(path, res):
     return out
 
 
-PARSE_RULES = {"ledger": 3, "bottling": 3, "cult_scrape_paengi": 2}   # 읽는 규칙이 바뀌면 숫자를 올린다 → 그 자료를 내는 파일을 수정시각과 상관없이 다시 읽는다
+PARSE_RULES = {"ledger": 3, "bottling": 4, "cult_scrape_paengi": 2}   # 읽는 규칙이 바뀌면 숫자를 올린다 → 그 자료를 내는 파일을 수정시각과 상관없이 다시 읽는다
 
 
 def parse_ledger(wb, crop, path):
@@ -491,6 +491,15 @@ def parse_bottling(path):
     """팽이재배일보 / 새송이작업일보 '종합관리' 시트 → 날짜별 입병 병수(혼합기별 수량 합), 살균 수량, 입병 회수."""
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     extra = _parse_kwon_chain(wb) if "팽이" in os.path.basename(path) else {}
+    # 솥 단위 입병 기록 (v1.41.0): 팽이재배일보의 '종합관리' 시트는 정규철 재배관리 파일과 같은 서식이다.
+    # 정규철 이사 퇴사(2026-11)로 그 파일이 10/31 입병분에서 멈춰, 그 뒤는 이 시트로 잇는다 → kwon_loads (analysis.loads_all 이 합침).
+    if "팽이" in os.path.basename(path) and "종합관리" in wb.sheetnames:
+        try:
+            ml = parse_master(path).get("loads")
+            if ml is not None and not ml.empty:
+                extra["kwon_loads"] = ml[ml["crop"] == "팽이"].reset_index(drop=True)
+        except Exception:
+            pass
     if "종합관리" not in wb.sheetnames:
         return extra
     rows = list(wb["종합관리"].iter_rows(values_only=True))
@@ -555,9 +564,10 @@ def _parse_kwon_chain(wb):
         q = _fnum(col(hdr, r, "작업수량"))
         if pd.isna(d) or not q or q <= 0:
             continue
-        room = re.search(r"(\d+)", str(col(hdr, r, "발이실") or ""))
+        room_raw = col(hdr, r, "발이실")
+        room = re.search(r"(\d+)", str(room_raw or ""))
         S.append({"긁기일": d, "접종일": _first_date(col(hdr, r, "접종일"), d), "접종일목록": _all_dates(col(hdr, r, "접종일"), d), "배양출고": q, "불량": _fnum(col(hdr, r, "LOSS")) or 0.0,
-                  "균긁기량": _fnum(col(hdr, r, "입상량")), "방": room.group(1) if room else None, "비고": memo(col(hdr, r, "비고"))})
+                  "균긁기량": _fnum(col(hdr, r, "입상량")), "방": room.group(1) if room else None, "방_raw": memo(room_raw), "비고": memo(col(hdr, r, "비고"))})
     if S:
         out["kwon_scrape_paengi"] = pd.DataFrame(S)
     hdr, rows = table("권지", "날짜")
@@ -799,7 +809,7 @@ def _hold(v):
 
 
 def parse_master(path):
-    """정규철 '재배관리/일지' 통합 파일 → loads(솥 단위 입병 기록: 배지 상태·살균기·접종·균긁기·수확) + sales(월별 매출·출고)."""
+    """재배 관리자 '재배관리/일지' 통합 파일(정규철 서식 — 권석현 팽이재배일보의 종합관리 시트도 같은 서식) → loads(솥 단위 입병 기록: 배지 상태·살균기·접종·균긁기·수확) + sales(월별 매출·출고)."""
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     out = {}
     crop = "팽이" if "팽이" in os.path.basename(path) else "새송이"
@@ -1594,6 +1604,7 @@ def run(progress=None, force=False):
                  "cult_inoc": ["일자", "품목"], "cult_scrape_paengi": ["긁기일", "방", "접종일"],
                  "cult_scrape_ss": ["긁기일", "방", "접종일"], "cult_kwonji": ["권지일", "생육실", "발이실"],
                  "kwon_scrape_paengi": ["긁기일", "방"], "kwon_kwonji": ["권지일", "생육실"],
+                 "kwon_loads": ["crop", "입병일", "입병순번"],
                  "spawn_tanks": ["코드", "탱크NO"], "tank_daily": ["date"], "loads": ["crop", "입병일", "입병순번"], "sales": ["crop", "month"],
                  "repairs": ["date", "시트", "내용"], "repair_costs": ["date", "시트", "수리명", "수리비", "내용"]}[k]
         df = df.drop_duplicates(dedup, keep="last")

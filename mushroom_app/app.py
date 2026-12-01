@@ -135,6 +135,15 @@ def load_process_alerts(ver, d1, d2):
     return A.process_alerts(d1, d2)
 
 
+@st.cache_data(max_entries=4, show_spinner=False)
+def load_loads_status(ver, day):
+    """솥 단위 기록이 어디까지 들어와 있는지 (v1.41.0)"""
+    try:
+        return A.loads_status(day)
+    except Exception:
+        return {"끊김": False}
+
+
 @st.cache_data(max_entries=2, show_spinner="솥 단위 기록 읽는 중…")
 def load_loads_cycles(ver):
     return A.loads_with_cycles()
@@ -1285,7 +1294,7 @@ def page_cost(ver):
     st.subheader("매출과 병당 마진 (재배 관리자 매출분석)")
     SM = load_sales(ver)
     if SM.empty:
-        st.info("매출 자료가 없습니다 (정규철 작업 일지의 매출분석 시트).")
+        st.info("매출 자료가 없습니다 (재배관리 매출분석 시트 · 포장실 상세일지 출고 내역).")
     else:
         crop_s = st.radio("작물", ["팽이", "새송이"], horizontal=True, key="sales_crop")
         X = SM[SM.작물 == crop_s].copy()
@@ -1310,9 +1319,14 @@ def page_cost(ver):
             st.altair_chart(alt.Chart(Z).mark_bar().encode(
                 x=alt.X("월:N", title=None), y=alt.Y("원:Q", title="원/병", stack=True), color=alt.Color("구분:N", scale=alt.Scale(domain=["병당원가", "병당마진"], range=["#8a8f84", "#1baf7a"]), legend=alt.Legend(orient="top", title=None)),
                 tooltip=["월:N", "구분:N", alt.Tooltip("원:Q", format=",.0f")]).properties(height=220, title="병당 매출 = 원가 + 마진 (원가 자료 있는 달)"), **_FULL)
-        T = X.sort_values("월", ascending=False)[[c for c in ["월", "출고kg", "매출원", "단가kg", "단가박스", "수확병수", "병당g", "입병수", "병당매출", "병당원가", "병당마진"] if c in X]].copy()
+        T = X.sort_values("월", ascending=False)[[c for c in ["월", "출고kg", "매출원", "단가kg", "단가박스", "수확병수", "병당g", "입병수", "병당매출", "병당원가", "병당마진", "출처", "단가미입력%"] if c in X]].copy()
         T["매출원"] = T["매출원"].map(lambda v: f"{v:,.0f}" if pd.notna(v) else "—")
         st.dataframe(T.round(0), hide_index=True, **_FULL, height=320)
+        if "출처" in X and (X["출처"] == "상세일지").any():
+            _lx = X[X["출처"] == "상세일지"].sort_values("월")
+            _no = _lx[_lx.get("단가미입력%", pd.Series(dtype=float)).fillna(0) > 5] if "단가미입력%" in _lx else _lx.iloc[0:0]
+            st.caption(f"{_lx['월'].iloc[0]} 부터는 포장실 생산 상세일지의 출고 내역 합계입니다(매출분석 시트는 그 전 달까지 — 같은 장부를 옮겨 적은 것이라 값이 같습니다)."
+                       + (" 단가가 아직 안 적힌 출고가 많은 달: " + ", ".join(f"{r['월']} {r['단가미입력%']:.0f}%" for _, r in _no.iterrows()) + " — 경락가가 적히면 매출이 늘어납니다." if len(_no) else ""))
         st.caption("매출·출고·단가는 재배 관리자 매출분석 시트(연도 비교표) 값. 병당 매출 = 월 매출 ÷ 그 달 입병수(원가 페이지와 같은 기준)라 입병과 출고의 시차가 있는 근사값입니다.")
 
     with st.expander("계산 방식·계량기 역할"):
@@ -1542,14 +1556,24 @@ def page_checklist(ver):
     # 공정 경고: 접종 배지온도 · 냉각 느림 · 냉각실 과냉 · 살균 지연
     PA = load_process_alerts(ver, str(dates[-1].date()), str(first.date()))
     st.subheader(f"공정 경고 (최근 {days}일)")
+    # 솥 단위 기록이 끊겨 있으면 접종 배지온도·살균 지연은 '없음'이 아니라 '판정 못 함'이다 (v1.41.0)
+    LS = load_loads_status(ver, str(first.date()))
+    loads_cut = bool(LS.get("끊김"))
+    if loads_cut:
+        st.warning("솥 단위 입병 기록(재배일보 종합관리)이 " + (f"**{LS['입병']:%m/%d} 입병분**에서 끊겨 있습니다" if LS.get("입병") is not None else "없습니다")
+                   + (f" ({LS['끊김일']}일 전)" if LS.get("끊김일") is not None else "")
+                   + ". 그 뒤 날짜의 **접종 배지온도·살균 지연은 판정하지 못했습니다** — 아래에 안 보여도 '없음'이 아닙니다.")
     if len(PA):
         p0 = PA[PA["날짜"] == first.date()]
         st.caption(f"{first:%m/%d} {len(p0)}건 · 최근 {days}일 {len(PA)}건 — 솥 단위 기록(접종 배지온도·살균)과 냉각실 1분 곡선에서 자동 판정")
         SEV = {"높음": "🔴", "중간": "🟠", "낮음": "🟡"}
         Vp = PA.copy(); Vp["날짜"] = pd.to_datetime(Vp["날짜"]).dt.strftime("%m/%d"); Vp["심각도"] = Vp["심각도"].map(lambda x: SEV.get(x, "") + " " + x)
         st.dataframe(Vp[["날짜", "심각도", "분류", "방", "내용"]], hide_index=True, **_FULL, height=60 + 35 * min(len(Vp), 12))
+    elif loads_cut:
+        st.info(f"최근 {days}일 냉각 느림·과냉 없음 (접종 배지온도·살균 지연은 솥 단위 기록이 없어 확인 못 함)")
     else:
-        st.success(f"최근 {days}일 접종 배지온도·냉각 느림·과냉·살균 지연 없음")
+        st.success(f"최근 {days}일 접종 배지온도·냉각 느림·과냉·살균 지연 없음"
+                   + (f" — 솥 단위 기록은 {LS['입병']:%m/%d} 입병분까지" if LS.get("입병") is not None else ""))
 
     st.subheader(f"{first:%m/%d (%a)} 항목별 기록")
     V = T[["구분", "항목", first]].copy()
@@ -2290,7 +2314,7 @@ def page_retort(ver):
 
     # 무거운 섹션은 열었을 때만 계산한다 (펼침 상자는 접혀 있어도 내용을 다 만들어 보내므로 소용이 없다)
     if st.toggle("입병일별 기록 보기 (솥 4개 = 하루)", value=False, key="rt_open_loads",
-                 help="정규철 종합관리 시트와 살균 사이클을 짝지어 계산합니다. 켤 때만 불러옵니다."):
+                 help="재배 관리자 종합관리 시트(재배관리 · 재배일보)와 살균 사이클을 짝지어 계산합니다. 켤 때만 불러옵니다."):
         # ── 입병일(하루) 단위: 배지 상태·살균 조건·균긁기·권지 불량 (v1.24.8) ──
         st.subheader("입병일별 — 배지 상태·살균 조건·균긁기·권지 불량 (재배 관리자 종합관리)")
         st.caption("균긁기·권지 불량은 솥별이 아니라 '그날 병을 어느 발이실에 몇 병 넣었나' 단위로 적혀 있어(하루 4솥치가 한 행에 적히기도 함) "
@@ -2299,7 +2323,7 @@ def page_retort(ver):
                    "합계 = 접종한 병 중 균긁기나 권지에서 빠진 비율 = 1 − (1−긁기)×(1−권지).")
         LD = load_loads(ver)
         if LD.empty:
-            st.info("정규철 작업 일지(종합관리 시트)가 연결되면 입병일별 기록이 나옵니다.")
+            st.info("재배 관리자 종합관리 시트(재배관리 · 팽이재배일보)가 연결되면 입병일별 기록이 나옵니다.")
         else:
             DD = A.loads_daily(LD)
             c1, c2 = st.columns([1, 3])

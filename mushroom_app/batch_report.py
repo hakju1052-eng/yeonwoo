@@ -557,7 +557,7 @@ def gather(bid, K=None, ST=None, env=None, PE=None, loads=None, basis="같은 �
     except Exception:
         T = pd.DataFrame()
     out["T"] = T
-    # 솥 단위 기록 (정규철) — 이 배치(균긁기일 + 발이실)에 해당하는 솥
+    # 솥 단위 기록 (재배 관리자 종합관리: 재배관리 + 재배일보, v1.41.0) — 이 배치(균긁기일 + 발이실)에 해당하는 솥
     try:
         L = A.loads_with_cycles() if loads is None else loads
     except Exception:
@@ -842,7 +842,7 @@ def compose(doc, G):
                 iss.append(("참고", f"{lbl}가 솥마다 다름: {_f(v.min(), nd)} ~ {_f(v.max(), nd)}"))
         doc.issues(iss + _repair_notes(G, "입병")); all_issues += [("입병", s_) for _, s_ in iss]
     else:
-        doc.note("이 배치에 해당하는 솥 단위 입병 기록(정규철 재배관리)을 찾지 못했습니다.")
+        doc.note("이 배치에 해당하는 솥 단위 입병 기록(재배 관리자 종합관리)을 찾지 못했습니다.")
         if _repair_notes(G, "입병"):
             doc.issues(_repair_notes(G, "입병"))
 
@@ -1064,14 +1064,14 @@ def compose(doc, G):
                          "긁기 불량": _f(r["긁기불량"], 0), f"{ROOM} 입상": _f(r["입상수량"], 0), "비고": _tx(r.get("긁기비고"))})
         tot_in, tot_bad = EV["입상수량"].sum(), EV["긁기불량"].sum()
         rows.append({"입병일": "합계", "접종일": "", "배양일수": "", "긁기 불량": _f(tot_bad, 0), f"{ROOM} 입상": _f(tot_in, 0), "비고": ""})
-        doc.table(pd.DataFrame(rows), col_w=[0.12, 0.12, 0.1, 0.12, 0.14, 0.4], title=f"입병일별 {ROOM} 입상 (정규철 솥 기록)")
+        doc.table(pd.DataFrame(rows), col_w=[0.12, 0.12, 0.1, 0.12, 0.14, 0.4], title=f"입병일별 {ROOM} 입상 (재배 관리자 솥 기록)")
         # 배양소관리와 대조
         chk = []
         if pd.notna(g("배양출고")):
             diff = (tot_in + tot_bad) - g("배양출고")
             chk.append(f"입상 {tot_in:,.0f} + 불량 {tot_bad:,.0f} = {tot_in + tot_bad:,.0f}병 vs 배양소관리 배양출고 {g('배양출고'):,.0f}병 → " + ("일치" if abs(diff) <= 5 else f"차이 {diff:+,.0f}병"))
             if abs(diff) > 5:
-                iss.append(("이슈", f"균긁기 병수가 두 기록에서 다름 ({diff:+,.0f}병): 정규철 솥 기록 vs 배양소관리"))
+                iss.append(("이슈", f"균긁기 병수가 두 기록에서 다름 ({diff:+,.0f}병): 재배 관리자 솥 기록 vs 배양소관리"))
         if pd.notna(g("입상량")):
             diff = tot_in - g("입상량")
             chk.append(f"{ROOM} 입상 {tot_in:,.0f}병 vs 배양소관리 입상량 {g('입상량'):,.0f}병 → " + ("일치" if abs(diff) <= 5 else f"차이 {diff:+,.0f}병"))
@@ -1117,7 +1117,7 @@ def compose(doc, G):
                 for _, r in EV.sort_values("입병일").iterrows()]
         tk, tb = EV["권지수량"].sum(), EV["권지불량"].sum()
         rows.append({"입병일": "합계", "권지일": "", "생육실": "", "권지 불량": _f(tb, 0), "권지 수량": _f(tk, 0)})
-        doc.table(pd.DataFrame(rows), col_w=[0.2, 0.2, 0.2, 0.2, 0.2], title="입병일별 권지 (정규철 솥 기록)")
+        doc.table(pd.DataFrame(rows), col_w=[0.2, 0.2, 0.2, 0.2, 0.2], title="입병일별 권지 (재배 관리자 솥 기록)")
         chk = []
         if pd.notna(g("권지작업량")):
             diff = tk - g("권지작업량")
