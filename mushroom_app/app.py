@@ -84,18 +84,23 @@ def ss_paengi_box(ver, expanded=True):
         X = T.copy()
         X["입상일"] = X["입상일"].dt.date; X["다음입상"] = X["다음입상"].dt.date
         X["기록일"] = pd.to_datetime(X["기록일"]).dt.date
+        if "접종일" in X:
+            X["접종일"] = pd.to_datetime(X["접종일"]).dt.date
         st.dataframe(X, hide_index=True, **_FULL,
                      column_config={"병수": st.column_config.NumberColumn(format="localized"),
+                                    "접종일": st.column_config.DateColumn("접종일", help="재배일보 균긁기 시트의 접종일"),
+                                    "긁기불량": st.column_config.NumberColumn("긁기 불량(병)", format="localized", help="재배일보 균긁기 시트 — 그 방에 넣을 때 버린 병"),
+                                    "불량률%": st.column_config.NumberColumn("불량률 %", format="%.2f"),
                                     "경과일": st.column_config.NumberColumn("경과일", help="입상일을 1일로 센 날 수 (다음 입상이 있으면 그 전날까지)"),
                                     "최근온도": st.column_config.NumberColumn("온도 °C", format="%.1f"), "설정온도": st.column_config.NumberColumn("설정 °C", format="%.1f"),
                                     "최근습도": st.column_config.NumberColumn("습도 %", format="%.0f"), "최근CO2": st.column_config.NumberColumn("CO2 ppm", format="localized"),
                                     "기록일": st.column_config.DateColumn("환경 기록일", help="유니팜 마지막 기록이 있는 날(그날 평균)")})
         sw = A.crop_switches()
-        st.caption("2026-11 새송이 재배를 끝내고 연우 재배사 방을 팽이로 바꾸는 중입니다. 새송이 일지의 '입상'(전환일 이후)과 업무일지의 "
-                   "'새송이2-1번 팽이11520병 입상' 같은 줄을 합쳤습니다. 이 방들은 발이실 → 생육실 순환이 아니라 한 방에서 키우므로 아래 팽이 배치(권지 시트 기준)에는 "
+        st.caption("2026-11 새송이 재배를 끝내고 연우 재배사 방을 팽이로 바꾸는 중입니다. 새송이 일지의 '입상'(전환일 이후), 재배일보 균긁기 시트의 "
+                   "'2동8번' 같은 줄(병수·불량·접종일), 업무일지의 '새송이2-1번 팽이11520병 입상' 같은 줄을 합쳤습니다. 이 방들은 발이실 → 생육실 순환이 아니라 한 방에서 키우므로 아래 팽이 배치(권지 시트 기준)에는 "
                    "들어가지 않고, 새송이 배치·입상 병수·새송이 이상 감시에서도 뺐습니다. 전환일: "
                    + ", ".join(f"{k} {v:%m/%d}" for k, v in sorted(sw.items(), key=lambda t: (t[1], t[0])))
-                   + " — 표에 없는 방은 업무일지에서 자동으로 찾고, 고칠 땐 config.CROP_SWITCH 또는 unifarm\\crop_switch.json.")
+                   + " — 새송이 마지막 입상(" + str(getattr(C, "SS_LAST_STOCK", "")) + ") 뒤 새송이 일지에 적힌 입상은 자동으로 팽이 전환 방이 됩니다. 고칠 땐 unifarm\\crop_switch.json.")
 
 
 @st.cache_data(max_entries=2, show_spinner=False)

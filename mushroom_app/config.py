@@ -4,7 +4,7 @@ import os
 
 APP_NAME = "통합관리 시스템"          # 2026-10-08 스마트팜 분석 시스템 → 통합관리 시스템 (반가공 현황까지 함께 보므로)
 APP_AUTHOR = "phj"
-VERSION = "1.41.0"
+VERSION = "1.42.0"
 AI_MODEL = "claude-sonnet-4-5"   # AI 질문창 모델 (Anthropic API)
 # AI 질문창 API 키 파일. 정확한 경로를 알면 AI_KEY_FILE 에 적는다(가장 먼저 본다).
 # 비워두면 환경변수 ANTHROPIC_API_KEY → DATA_DIR → Downloads 바로 아래 폴더 순으로 AI_KEY_NAMES 이름을 찾는다.
@@ -138,6 +138,8 @@ SS_BLOCK = {"1": "A", "2": "B", "3": "C", "4": "D"}
 CROP_SWITCH = {"B01": "2026-11-16", "B02": "2026-11-17", "B03": "2026-11-18", "B04": "2026-11-19",
                "B05": "2026-11-20", "B06": "2026-11-21", "B07": "2026-11-23"}
 CROP_SWITCH_FILE = os.path.join(DATA_DIR, "crop_switch.json")
+# 새송이 마지막 입상일. 이 날 뒤로 새송이 일지에 적힌 '입상'은 모두 팽이로 본다 — 위 표에 없는 방도 자동으로 전환 방이 된다 (v1.42.0)
+SS_LAST_STOCK = "2026-11-13"
 # 재배 분석에서 빼는 방 (저온 보관실·미가동). 데이터 상태·이상 감시에는 포함
 EXCLUDE_ROOMS = {"B10", "C02", "D09", "D10", "D11", "D12", "D13", "D14"}
 # 이상 감시에서도 빼는 방 (재배와 무관한 용도)

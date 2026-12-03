@@ -42,19 +42,43 @@ def _worklog_paengi_ipsang():
     return W.drop_duplicates(["room", "입상일"]).sort_values(["입상일", "room"]).reset_index(drop=True)
 
 
+def ss_room_code(raw):
+    """재배일보 균긁기 시트의 방 칸 '2동8번'·'1동3'·'2-8' → 'B08' (새송이 재배사로 들어간 팽이). 발이실 번호('17')면 None (v1.42.0)."""
+    t = str(raw).strip() if raw is not None else ""
+    m = re.fullmatch(r"([1-4])\s*(?:동|-)\s*(\d{1,2})\s*(?:번|호|실)?", t)
+    if not m or m.group(1) not in C.SS_BLOCK or not (1 <= int(m.group(2)) <= 14):
+        return None
+    return f"{C.SS_BLOCK[m.group(1)]}{int(m.group(2)):02d}"
+
+
+def _kwon_ss_scrapes():
+    """재배일보 균긁기 가운데 새송이 재배사(전환 방)로 들어간 줄 → [room, 긁기일, 접종일, 균긁기량, 불량] (v1.42.0)"""
+    S = etl_logs.load("kwon_scrape_paengi")
+    cols = ["room", "긁기일", "접종일", "균긁기량", "불량"]
+    if S.empty or "방_raw" not in S or "긁기일" not in S:
+        return pd.DataFrame(columns=cols)
+    S = S.dropna(subset=["긁기일"]).assign(room=lambda d: d["방_raw"].map(ss_room_code))
+    S = S.dropna(subset=["room"])
+    for c in cols:
+        if c not in S:
+            S[c] = np.nan
+    return S[cols].reset_index(drop=True)
+
+
 def crop_switches():
-    """방 → 팽이 전환일(그 방에 팽이를 처음 입상한 날). config.CROP_SWITCH + DATA_DIR\\crop_switch.json(우선) +
-    업무일지에서 찾은 팽이 입상(표에 없는 방만 더함). crop_switch.json 에서 날짜를 null 로 두면 그 방은 전환에서 뺀다.
-    업무일지·json 이 바뀔 때만 다시 계산한다."""
+    """방 → 팽이 전환일(그 방에 팽이를 처음 입상한 날). 우선순위: DATA_DIR\\crop_switch.json > config.CROP_SWITCH >
+    새송이 일지의 '입상' 가운데 새송이 마지막 입상일(config.SS_LAST_STOCK) 뒤의 것 > 재배일보 균긁기의 '2동8번' 같은 방 >
+    업무일지에서 찾은 팽이 입상. 앞 단계에 없는 방만 뒤 단계에서 더한다 (v1.42.0 — 그전에는 표 + 업무일지뿐이라 B08 뒤가 빠졌다).
+    crop_switch.json 에서 날짜를 null 로 두면 그 방은 전환에서 뺀다. 원본 캐시·json 이 바뀔 때만 다시 계산한다."""
     import os, json
     from . import etl_worklog
     key = []
-    for f in (getattr(etl_worklog, "OUT", None), getattr(C, "CROP_SWITCH_FILE", None)):
+    for f in (getattr(etl_worklog, "OUT", None), getattr(C, "CROP_SWITCH_FILE", None), etl_logs._p("ss_events"), etl_logs._p("kwon_scrape_paengi")):
         try:
             key.append(os.path.getmtime(f))
         except Exception:
             key.append(None)
-    key = tuple(key) + (tuple(sorted((getattr(C, "CROP_SWITCH", {}) or {}).items())),)
+    key = tuple(key) + (tuple(sorted((getattr(C, "CROP_SWITCH", {}) or {}).items())), getattr(C, "SS_LAST_STOCK", None))
     if _SW_CACHE.get("key") == key:
         return dict(_SW_CACHE["map"])
     sw, off = {}, set()
@@ -69,11 +93,29 @@ def crop_switches():
                     sw.pop(str(rm), None); off.add(str(rm))
     except Exception:
         pass
+    src = {rm: "전환 표" for rm in sw}
+    last = getattr(C, "SS_LAST_STOCK", None)
+    if last:                                          # 새송이 재배가 끝난 뒤 새송이 일지에 적힌 입상 = 팽이
+        try:
+            ev = etl_logs.load("ss_events")
+            e = ev[(ev["event"] == "입상") & (ev["date"] > pd.Timestamp(last))] if not ev.empty else ev
+            for rm, d in (e.groupby("room")["date"].min().items() if len(e) else []):
+                if rm not in sw and rm not in off:
+                    sw[str(rm)] = pd.Timestamp(d).normalize(); src[str(rm)] = "새송이 일지"
+        except Exception:
+            pass
+    try:
+        K = _kwon_ss_scrapes()
+        for rm, d in (K.groupby("room")["긁기일"].min().items() if len(K) else []):
+            if rm not in sw and rm not in off:
+                sw[rm] = pd.Timestamp(d).normalize(); src[rm] = "재배일보"
+    except Exception:
+        pass
     W = _worklog_paengi_ipsang()
     for rm, d in (W.groupby("room")["입상일"].min().items() if len(W) else []):
         if rm not in sw and rm not in off:
-            sw[rm] = d
-    _SW_CACHE.update(key=key, map=sw, W=W)
+            sw[rm] = d; src[rm] = "업무일지"
+    _SW_CACHE.update(key=key, map=sw, W=W, src=src)
     return dict(sw)
 
 
@@ -136,7 +178,7 @@ def paengi_in_ss_rooms(env=None, today=None):
     '…팽이 …병 입상'을 합친다(같은 방 ±1일은 한 건). 병수는 업무일지 > 새송이 일지 순.
     반환 [방, 입상일, 경과일(입상일=1), 병수, 다음입상, 최근온도, 최근습도, 최근CO2, 설정온도, 기록일, 출처]"""
     sw = crop_switches()
-    cols = ["방", "입상일", "경과일", "병수", "다음입상", "최근온도", "최근습도", "최근CO2", "설정온도", "기록일", "출처"]
+    cols = ["방", "입상일", "경과일", "병수", "접종일", "긁기불량", "불량률%", "다음입상", "최근온도", "최근습도", "최근CO2", "설정온도", "기록일", "출처"]
     if not sw:
         return pd.DataFrame(columns=cols)
     W = _SW_CACHE.get("W")
@@ -163,6 +205,22 @@ def paengi_in_ss_rooms(env=None, today=None):
     for rm, d in sw.items():                       # 표에만 있고 기록이 없는 전환 방도 한 줄
         if not any(x["방"] == rm for x in rows):
             rows.append({"방": rm, "입상일": d, "병수": np.nan, "출처": "전환 표"})
+    K = _kwon_ss_scrapes()                           # 재배일보 균긁기: 병수·불량·접종일 (v1.42.0)
+    for x in rows:
+        x.update({"접종일": pd.NaT, "긁기불량": np.nan, "불량률%": np.nan})
+    for (rm, d), g in (K.groupby(["room", "긁기일"]) if len(K) else []):
+        n, bad = g["균긁기량"].sum(min_count=1), g["불량"].sum(min_count=1)
+        info = {"접종일": g["접종일"].dropna().min() if g["접종일"].notna().any() else pd.NaT, "긁기불량": bad,
+                "불량률%": (bad / (n + bad) * 100) if pd.notna(n) and pd.notna(bad) and (n + bad) > 0 else np.nan}
+        hit = [x for x in rows if x["방"] == rm and abs((x["입상일"] - pd.Timestamp(d).normalize()).days) <= 1]
+        if hit:
+            hit[0].update(info)
+            if pd.isna(hit[0]["병수"]) and pd.notna(n):
+                hit[0]["병수"] = n
+            hit[0]["출처"] += " · 재배일보"
+        else:
+            rows.append({"방": rm, "입상일": pd.Timestamp(d).normalize(), "병수": n, "출처": "재배일보", **info})
+    rows = [x for x in rows if not (x["출처"] == "전환 표" and any(y["방"] == x["방"] and y is not x for y in rows))]
     T = pd.DataFrame(rows).sort_values(["방", "입상일"]).reset_index(drop=True)
     T["다음입상"] = T.groupby("방")["입상일"].shift(-1)
     today = pd.Timestamp(today).normalize() if today is not None else pd.Timestamp.today().normalize()
@@ -232,6 +290,8 @@ def _paengi_scrapes():
         P = P.dropna(subset=["긁기일"]).copy()
     if not S.empty:
         S = S.dropna(subset=["긁기일"]).copy()
+        if "방_raw" in S:                             # '2동8번'·'1동3' = 새송이 재배사로 들어간 팽이 — 발이실 1·2번으로 읽히지 않게 (v1.42.0)
+            S = S[S["방_raw"].map(ss_room_code).isna()]
         new = S[S["긁기일"] > P["긁기일"].max()] if not P.empty else S
         if len(new):
             if "접종일목록" not in new:
@@ -294,6 +354,9 @@ def scrapes_paengi_raw():
             P = pd.concat([P, new.drop(columns=[c for c in ("비고",) if c in new])], ignore_index=True) if not P.empty else new.copy()
     if not P.empty and "방" in P:
         P = P.copy(); P["방"] = pd.to_numeric(P["방"], errors="coerce")
+        if "방_raw" in P:                             # 전환 방 줄: 발이실 번호는 비우고 '재배사' 열에 방 이름 (v1.42.0)
+            P["재배사"] = P["방_raw"].map(ss_room_code)
+            P.loc[P["재배사"].notna(), "방"] = np.nan
     return P
 
 
