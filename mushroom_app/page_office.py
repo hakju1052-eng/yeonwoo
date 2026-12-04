@@ -302,6 +302,33 @@ def _tab_market(D):
         _market_monthly(D, crop)
 
 
+def _fill_price_from_fax(X, FX, crop):
+    """장부에 경락가가 아직 안 적힌 (시장, 출하일)을 시장 팩스(판매원표·정산서)의 그날 평균 박스 단가로 채운다 (v1.42.1).
+    그 시장·그날 장부 줄이 모두 단가 미정일 때만 채운다(일부만 비었으면 그대로 둠). 채운 줄은 '단가출처' = '팩스'.
+    화면 표시용 — 출하 대사·3단 대조·작년 비교는 장부 값을 그대로 쓴다. 반환 (X, 채운 줄 표[날짜, 시장, 박스, 박스단가])"""
+    X = X.copy(); X["단가출처"] = "장부"
+    none = pd.DataFrame(columns=["날짜", "시장", "박스", "박스단가"])
+    if FX is None or len(FX) == 0 or "팩스박스" not in FX:
+        return X, none
+    try:
+        F = O.fax_to_ship_date(FX[FX["작물"] == crop], X)
+        F = F[(F["팩스박스"] > 0) & (F["팩스금액"] > 0)]
+        fp = (F["팩스금액"] / F["팩스박스"]).round(0).groupby([F["시장"], F["날짜"]]).first()
+    except Exception:
+        return X, none
+    allna = X.groupby(["시장", "날짜"])["박스단가"].transform(lambda v: v.isna().all())
+    key = pd.MultiIndex.from_arrays([X["시장"], X["날짜"]])
+    price = pd.Series(fp.reindex(key).to_numpy(), index=X.index)
+    m = allna & price.notna() & (X["박스"] > 0)
+    if not m.any():
+        return X, none
+    X.loc[m, "박스단가"] = price[m]
+    X.loc[m, "금액"] = X.loc[m, "박스"] * price[m]
+    X.loc[m, "단가출처"] = "팩스"
+    T = X[m].groupby(["날짜", "시장"]).agg(박스=("박스", "sum"), 박스단가=("박스단가", "first")).reset_index()
+    return X, T
+
+
 def _market_daily(D, crop):
     """포장실 입출고 장부의 '시장' 출고 = 매일 도매시장 출하량·경락 단가 (v1.25.1)"""
     MD = D.get("MD", pd.DataFrame())
@@ -309,6 +336,7 @@ def _market_daily(D, crop):
     X = MD[MD["작물"] == crop] if len(MD) else MD
     if X.empty:
         st.info("포장실 입출고 장부 자료가 없습니다. 데이터 관리에서 일지를 다시 읽어 주세요."); return
+    X, filled = _fill_price_from_fax(X, D.get("FX", pd.DataFrame()), crop)
     order = X.groupby("품목")["박스"].sum().sort_values(ascending=False).index.tolist()
     c1, c2 = st.columns([3, 1])
     item = c1.radio("품목", order, horizontal=True, key=f"of_ditem_{crop}")
@@ -338,7 +366,7 @@ def _market_daily(D, crop):
     k[0].metric("마지막 출하일", f"{last:%m/%d}"); k[0].caption(f"그날 {X[X['날짜'] == last]['박스'].sum():,.0f}박스 (전 품목)")
     k[1].metric("최근 7일 출하", f"{w1['박스'].sum():,.0f}박스", _delta(_pct(w1["박스"].sum(), w0["박스"].sum())))
     k[2].metric("최근 7일 평균 박스단가", f"{p1:,.0f}원" if pd.notna(p1) else "—", _delta(_pct(p1, p0)))
-    unpaid = Y["박스단가"].isna()
+    unpaid = Y["박스단가"].isna() & (Y["박스"] > 0)          # 박스 수가 없는 빈 줄(장부에 미리 만들어 둔 줄)은 세지 않는다
     k[3].metric("단가 미정", f"{int(unpaid.sum())}건"); k[3].caption(f"{Y.loc[unpaid, '박스'].sum():,.0f}박스 — 경락가 입력 전" if unpaid.any() else "모두 입력됨")
     c1, c2 = st.columns(2)
     P = pd.concat([G, T], ignore_index=True).dropna(subset=["박스단가"])
@@ -375,6 +403,12 @@ def _market_daily(D, crop):
     Q.columns = [pd.Timestamp(c).strftime("%m/%d") for c in Q.columns]
     st.markdown("**최근 출하일 시장별 박스 단가 (원)**")
     st.dataframe(Q, **_FULL, column_config={c: st.column_config.NumberColumn(format="localized") for c in Q.columns})
+    fl = Y[Y["단가출처"] == "팩스"]
+    if len(fl):
+        by = fl.groupby("시장").agg(일수=("날짜", "nunique"), 박스=("박스", "sum"), 처음=("날짜", "min"), 끝=("날짜", "max"))
+        st.caption("⚠ 포장실 장부에 경락가가 안 적힌 날은 시장 팩스(판매원표·정산서)의 그날 평균 단가로 채웠습니다 — "
+                   + " · ".join(f"{mk} {int(r.일수)}일 {r.박스:,.0f}박스({r.처음:%m/%d}~{r.끝:%m/%d} 출하분)" for mk, r in by.iterrows())
+                   + ". 장부에 단가가 적히면 그 값으로 바뀝니다.")
     with st.expander("월별 평균 (포장실 장부 기준, 이 품목 전체 기간)"):
         A2 = A.copy(); A2["박스_정산"] = A2["박스"].where(A2["박스단가"].notna())
         A2["월"] = A2["날짜"].dt.strftime("%Y-%m")
