@@ -403,6 +403,18 @@ def _market_daily(D, crop):
     Q.columns = [pd.Timestamp(c).strftime("%m/%d") for c in Q.columns]
     st.markdown("**최근 출하일 시장별 박스 단가 (원)**")
     st.dataframe(Q, **_FULL, column_config={c: st.column_config.NumberColumn(format="localized") for c in Q.columns})
+    notes = []                                      # 빈 칸 설명: 이 표 기간 안에서 출하를 시작(재개)한 시장 (v1.42.1)
+    for mk in Q.index:
+        if mk == "전체 평균":
+            continue
+        dm = A[(A["시장"] == mk) & (A["박스"] > 0)]["날짜"]
+        d1 = dm[dm >= days[-1]].min() if len(dm) else pd.NaT
+        if pd.isna(d1) or d1 <= days[-1]:
+            continue
+        prev = dm[dm < d1].max()
+        if pd.isna(prev) or (d1 - prev).days > 30:
+            notes.append(f"{mk}에는 {d1:%m/%d} 출하분부터 보내기 시작" + ("" if pd.isna(prev) else f"(그 전 마지막 출하 {prev:%Y-%m-%d})"))
+    st.caption("빈 칸 = 그날 그 시장에 출하가 없었음." + (" " + " · ".join(notes) + "." if notes else ""))
     fl = Y[Y["단가출처"] == "팩스"]
     if len(fl):
         by = fl.groupby("시장").agg(일수=("날짜", "nunique"), 박스=("박스", "sum"), 처음=("날짜", "min"), 끝=("날짜", "max"))
