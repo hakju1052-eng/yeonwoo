@@ -10,6 +10,12 @@
      copy_banagong.bat 이 Downloads\\반가공자료\\일일업무보고서(이름) 으로 복사한 것을 함께 읽는다(extra_dirs). 읽는 법은 etl_banagong._kbj_sheet 와 같다.
   5) 반가공 일일 업무보고서(정미 씨, 한글 ~2026-10-06 · 엑셀 2026-10-07~) — 원본을 다시 읽지 않고 반가공 현황판이 읽어 둔
      app_cache\\banagong\\reports__all.json 을 가져다 쓴다(banagong_recs). etl_cli 가 반가공 → 업무일지 순으로 돌아 같은 갱신에서 바로 반영.
+  6) 운영지원부 일일업무보고서(최세라 과장, v1.43.0) — Z:\\최세라\\●업무보고서 → mirror_nas.bat 5f 단계가 업무일지\\최세라 로 복사.
+     한글(2026-11 일일업무보고서_최세라.hwp, 한 파일에 날짜별 표)·엑셀(2026-12~, 시트 하나가 하루 '1203') 둘 다
+     '구분(총무·세무/회계·인사/노무) | 주요업무 | 진행상황 | 세부내용 | 비고' 표라 칸 단위로 읽어
+     '[구분] 주요업무 — 진행상황' 줄 + 세부내용(들여쓴 줄) 로 만든다(parse_office_hwp·parse_office_xlsx).
+     인사/노무 구분은 주요업무·진행상황만 두고 세부내용·비고는 싣지 않는다(근로자 개인 사정). 이 기록에는 office 표시를 달아
+     수리 이력·배양 이슈(직원도 보는 화면)가 가져다 쓰지 않게 한다.
 날짜 없는 문서(시험결과 보고서 등)는 '문서'로 따로 모아 제목·앞부분만 둔다.
 
 개인정보: 전화번호·계좌번호처럼 보이는 숫자, 차량번호, 주민번호는 가리고, 출근·퇴근 시각 줄과
@@ -20,7 +26,7 @@ import os, re, json, glob, time, zipfile, datetime as dt
 import xml.etree.ElementTree as ET
 from . import config as C
 
-RULES = 1                     # 읽는 규칙 번호 — 바뀌면 전부 다시 읽는다
+RULES = 2                     # 읽는 규칙 번호 — 바뀌면 전부 다시 읽는다
 OUT = os.path.join(C.CACHE_DIR, "worklog.json")
 FILES = os.path.join(C.CACHE_DIR, "worklog_files.json")
 EXTS = (".docx", ".hwp", ".xlsx", ".xlsm")
@@ -238,6 +244,199 @@ def parse_hwp_text(text):
     return recs
 
 
+# ───────────── 운영지원부(총무·회계) 일일업무보고서 — 한글·엑셀 ─────────────
+OFFICE_PRIV_CAT = re.compile(r"인사|노무")            # 이 구분은 주요업무·진행상황만 둔다(세부내용·비고에 근로자 개인 사정이 적힘)
+_OFFICE_HEAD = ("구분", "주요업무", "진행상황", "세부내용", "비고")
+_SEC = re.compile(r"^[\s◼■▣●◆▶□]*")
+
+
+def hwp_tables(path):
+    """한글 파일의 표를 칸 단위로 → [[(행, 열, 글), …], …]. 표 밖 글은 버린다.
+    (hwp_text 는 문단만 이어 붙여 어느 칸인지 알 수 없다. 칸 머리(LIST_HEADER) 기록의 열·행 번호를 읽는다.)"""
+    import struct, zlib
+    from . import etl_banagong as B
+    olefile = B._olefile()
+    if olefile is None:
+        raise RuntimeError("olefile 패키지가 없어 한글(.hwp) 파일을 읽지 못했습니다 (pip install olefile)")
+    ole = olefile.OleFileIO(path)
+    tables = []
+    try:
+        hdr = ole.openstream("FileHeader").read()
+        compressed = bool(struct.unpack_from("<I", hdr, 36)[0] & 1)
+        k = 0
+        while ole.exists("BodyText/Section%d" % k):
+            raw = ole.openstream("BodyText/Section%d" % k).read()
+            data = zlib.decompress(raw, -15) if compressed else raw
+            cur = cell = None
+            tl = 0
+            for tag, level, p in B._hwp_records(data):
+                if tag == 77:                                   # 표 시작
+                    cur, cell, tl = [], None, level
+                    tables.append(cur)
+                elif cur is None:
+                    continue
+                elif tag == 66 and level < tl:                  # 표보다 바깥 문단 → 표 끝
+                    cur = cell = None
+                elif tag == 72 and level == tl and len(p) >= 12:    # 칸 머리: 8번째 바이트부터 열·행
+                    col, row = struct.unpack_from("<2H", p, 8)
+                    cell = [row, col, []]
+                    cur.append(cell)
+                elif tag == 67 and cell is not None and level > tl:
+                    cell[2].append(B._para_text(p))
+            k += 1
+    finally:
+        ole.close()
+    return [[(r, c, "\n".join(x.strip() for x in t if x.strip())) for r, c, t in tb] for tb in tables]
+
+
+def _office_cols(cells):
+    """머리 줄('구분 | 주요업무 | 진행상황 | 세부내용 | 비고')의 행 번호와 열 번호들. 없으면 (None, None)."""
+    by_row = {}
+    for r, c, t in cells:
+        by_row.setdefault(r, []).append((c, re.sub(r"\s+", "", t or "")))
+    for r in sorted(by_row):
+        cols = []
+        for h in _OFFICE_HEAD:
+            hit = [c for c, t in by_row[r] if t.startswith(h)]
+            cols.append(min(hit) if hit else None)
+        if None not in cols[:4]:
+            return r, cols
+    return None, None
+
+
+def _office_rows(cells):
+    """칸 목록(행, 열, 글) → (업무 줄 [(구분, 주요업무, 진행상황, 세부내용, 비고)], 기타사항 글). 머리 줄이 없으면 (None, '')."""
+    hr, cols = _office_cols(cells)
+    if hr is None:
+        return None, ""
+    grid = {}
+    for r, c, t in cells:
+        if r > hr and (t or "").strip():
+            grid.setdefault(r, {})[c] = t.strip()
+    rows, etc, cat, in_etc = [], [], "", False
+    for r in sorted(grid):
+        g = grid[r]
+        first = g[min(g)]
+        if re.match(r"^[\s◼■▣●◆▶□]*기\s*타\s*사\s*항", first):
+            in_etc = True
+            rest = [g[c] for c in sorted(g) if c != min(g)]
+            etc += rest
+            continue
+        if in_etc:
+            etc += [g[c] for c in sorted(g)]
+            continue
+        if cols[0] in g:
+            cat = re.sub(r"\s+", "", g[cols[0]])
+        nxt = sorted(c for c in g if c > cols[3])               # 세부내용 오른쪽 = 비고 (머리 칸이 없어도)
+        get = lambda i: g.get(cols[i], "") if cols[i] is not None else ""
+        memo = get(4) or " ".join(g[c] for c in nxt)
+        rows.append((cat, get(1), get(2), get(3), memo))
+    return rows, "\n".join(etc)
+
+
+def _office_body(rows):
+    out = []
+    for cat, title, status, detail, memo in rows:
+        title = re.sub(r"\s+", " ", title).strip()
+        status = re.sub(r"\s+", " ", status).strip()
+        if not title and not detail.strip():
+            continue
+        if _DROP.search(" ".join((title, detail, memo))):       # 급여·계좌·통장… 이 든 업무는 통째로 뺀다
+            continue
+        out.append((f"[{cat}] " if cat else "") + (title or "(업무명 없음)") + (f" — {status}" if status else ""))
+        if OFFICE_PRIV_CAT.search(cat):
+            continue
+        for l in detail.split("\n"):
+            l = re.sub(r"^[\s·•\-–○●]+", "", l).strip()
+            if l:
+                out.append("  · " + l)
+        memo = re.sub(r"\s+", " ", memo).strip()
+        if memo:
+            out.append("  비고: " + memo)
+    return "\n".join(out)
+
+
+def _office_rec(d, who, dept, rows, etc):
+    return {"d": d.isoformat(), "who": who, "title": (dept or "운영지원부") + " 일일업무보고서",
+            "body": _office_body(rows), "note": etc or "", "office": True}
+
+
+def parse_office_hwp(path):
+    """운영지원부 일일업무보고서(한글, 한 파일에 날짜별로 '머리 표 + 업무 표'). 다른 양식이면 []."""
+    recs, d, who, dept = [], None, "", ""
+    for tb in hwp_tables(path):
+        text = "\n".join(t for _, _, t in tb)
+        m = re.search(r"일\s*자\s*[:：]\s*([^\n]+)", text)
+        if m and find_date(m.group(1)):
+            d = find_date(m.group(1))
+            mw = re.search(r"작\s*성\s*자\s*[:：]\s*([^\n]+)", text)
+            md = re.search(r"부\s*서\s*명\s*[:：]\s*([^\n]+)", text)
+            who = re.sub(r"\s+", "", mw.group(1)) if mw else who
+            dept = re.sub(r"\s+", "", md.group(1)) if md else dept
+        rows, etc = _office_rows(tb)
+        if rows is None:
+            if d and recs and recs[-1]["d"] == d.isoformat() and re.match(r"^[\s◼■▣●◆▶□]*기\s*타\s*사\s*항", text):
+                recs[-1]["note"] = "\n".join(text.split("\n")[1:])          # 기타사항이 따로 떨어진 표
+            continue
+        if d:
+            recs.append(_office_rec(d, who, dept, rows, etc))
+    return recs
+
+
+def parse_office_xlsx(path, who):
+    """운영지원부 일일업무보고서(엑셀, 시트 하나가 하루 — 시트 이름 '1203'). 다른 양식이면 [].
+    날짜는 시트 이름(월일)이 기준 — '일 자' 칸은 전날 시트를 복사하고 안 고친 날이 있다(2026-12 파일의 1203 시트). 연도는 '일 자' 칸·파일 이름에서."""
+    import openpyxl
+    wb = openpyxl.load_workbook(path, data_only=True)
+    m = re.search(r"(20\d{2})\s*[-._년]\s*(\d{1,2})", os.path.basename(path))
+    f_year = int(m.group(1)) if m else None
+    recs = []
+    for ws in wb.worksheets:
+        if ws.sheet_state != "visible":
+            continue
+        cells = [(c.row, c.column, c.value) for row in ws.iter_rows(max_row=min(ws.max_row, 200), max_col=min(ws.max_column, 60))
+                 for c in row if c.value not in (None, "")]
+        head = {}
+        for r, c, v in cells:
+            if r <= 6 and isinstance(v, str):
+                k = re.sub(r"[\s:：]+", "", v)
+                if k in ("부서명", "작성자", "일자"):
+                    right = sorted((c2, v2) for r2, c2, v2 in cells if r2 == r and c2 > c)
+                    if right:
+                        head[k] = right[0][1]
+        if "일자" not in head and "작성자" not in head:
+            continue
+        rows, etc = _office_rows([(r, c, str(v)) for r, c, v in cells])
+        if rows is None:
+            continue
+        v = head.get("일자")
+        cd = None
+        if isinstance(v, dt.datetime):
+            cd = v.date()
+        elif isinstance(v, dt.date):
+            cd = v
+        elif isinstance(v, (int, float)) and 30000 < v < 80000:
+            cd = dt.date(1899, 12, 30) + dt.timedelta(days=int(v))
+        elif isinstance(v, str):
+            cd = find_date(v)
+        d = cd
+        ms = re.fullmatch(r"\s*(\d{2})(\d{2})\s*", ws.title)
+        if ms:
+            for y in ([cd.year, cd.year + 1, cd.year - 1] if cd else []) + ([f_year] if f_year else []) + [dt.date.today().year]:
+                try:
+                    x = dt.date(y, int(ms.group(1)), int(ms.group(2)))
+                except ValueError:
+                    continue
+                if cd is None or abs((x - cd).days) <= 45:
+                    d = x
+                    break
+        if d is None:
+            continue
+        name = re.sub(r"\s+", "", str(head.get("작성자") or "")) or who
+        recs.append(_office_rec(d, name, re.sub(r"\s+", "", str(head.get("부서명") or "")), rows, etc))
+    return recs
+
+
 # ───────────── 엑셀 주간 업무일지 ─────────────
 _WD = "월화수목금토일"
 _DAYCELL = re.compile(r"^\s*([월화수목금토일])요일\s*(\d{1,2})\s*/\s*(\d{1,2})")
@@ -387,8 +586,16 @@ def parse_file(path, rel):
     elif ext == ".hwp":
         text = hwp_plain(path)
         recs = parse_hwp_text(text)
+        if not recs and "주요업무" in re.sub(r"\s+", "", text):          # 운영지원부 양식('일 시 :' 가 없고 표 머리가 '구분|주요업무|…')
+            recs = parse_office_hwp(path)
     elif ext in (".xlsx", ".xlsm"):
-        recs = parse_xlsx_daily(path, person) or parse_xlsx(path, person)
+        recs = parse_xlsx_daily(path, person)
+        if not recs:
+            try:
+                recs = parse_office_xlsx(path, person)
+            except Exception:
+                recs = []
+        recs = recs or parse_xlsx(path, person)
     out = []
     for r in recs:
         if not r.get("d"):
@@ -405,7 +612,8 @@ def parse_file(path, rel):
         if sum(len(l["t"]) for l in lines + note) < 4:
             continue
         out.append({"d": r["d"], "who": name or person, "role": role,
-                    "title": clean_text(r.get("title") or "")[:40], "lines": lines, "note": note})
+                    "title": clean_text(r.get("title") or "")[:40], "lines": lines, "note": note,
+                    **({"office": True} if r.get("office") else {})})
     doc = None
     if not out and text.strip():                     # 날짜 없는 문서 (시험결과 보고서 등)
         body = [l for l in to_lines(text) if len(l["t"]) > 1][:60]
