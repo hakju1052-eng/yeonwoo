@@ -1122,7 +1122,7 @@ def page_repairs(ver, me):
     m4.metric("가장 잦은 곳", top.index[0] if len(top) else "—", f"{int(top.iloc[0])}건" if len(top) else None, delta_color="off")
     is_admin = me.get("role") == "관리자"
     names = ["방별 한눈에", "설비 가동률", "장소별 이력", "전체 목록", "분류·월별"] + (["수리비 (완료 보고서)"] if is_admin else [])
-    TB = dict(zip(names, st.tabs(names)))
+    TB = dict(zip(names, st.tabs([n + " 🔒" if n.startswith("수리비") else n for n in names])))   # 🔒 = 관리자에게만 보이는 탭
 
     with TB["방별 한눈에"]:
         if LR.empty:
@@ -3046,9 +3046,13 @@ def main():
             c_ti.markdown(f"### {C.APP_NAME}")
         else:
             st.markdown(f"### 🍄 {C.APP_NAME}")
-        page = st.radio("페이지", allowed, label_visibility="collapsed")
+        # 관리자에게만 보이는 메뉴(auth.STAFF_HIDE)는 이름 뒤에 🔒 (v1.43.1). 보이는 글자만 바뀌고 고른 값은 메뉴 이름 그대로다.
+        lock = set(auth.STAFF_HIDE) if me.get("role") == "관리자" and not me.get("무인증") else set()
+        page = st.radio("페이지", allowed, label_visibility="collapsed", format_func=lambda p: f"{p} 🔒" if p in lock else p)
         crop = st.radio("작물", ["팽이", "새송이"], horizontal=True) if page in ("배치 탐색기", "계절·월별 비교") else None
         st.divider()
+        if lock:
+            st.caption("🔒 관리자에게만 보이는 메뉴")
         v = _ver()
         env_p = os.path.join(C.CACHE_DIR, "env_daily.parquet")
         if os.path.exists(env_p):
