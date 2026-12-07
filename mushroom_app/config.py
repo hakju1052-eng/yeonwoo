@@ -4,7 +4,13 @@ import os
 
 APP_NAME = "통합관리 시스템"          # 2026-10-08 스마트팜 분석 시스템 → 통합관리 시스템 (반가공 현황까지 함께 보므로)
 APP_AUTHOR = "phj"
-VERSION = "1.43.1"
+VERSION = "1.44.0"
+SUPER_ADMINS = ("박학주",)          # 최고관리자(계정 관리) — 최고관리자가 한 명도 없을 때 이 계정을 자동으로 올린다(auth.ensure_super, v1.44.0)
+# 최고관리자 전용 메뉴가 읽는 바깥 자료 (v1.44.0). HOME 은 아래에서 정해지므로 여기서는 직접 구한다.
+ASSET_APP_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "자산분석")                                   # '자산 분석' — 그 폴더의 asset_app.py 를 그대로 돌린다(page_asset)
+SOLAR_DB = os.path.join(os.path.expanduser("~"), "Downloads", "solar_monitor", "solar_monitor", "data", "solar.db")   # '태양광' — solar_monitor 가 모으는 DB(읽기 전용, page_solar)
+SOLAR_PRICE = 197          # 발전 수익 = 발전량(kWh) × 이 값(원)
+SOLAR_URL = "http://127.0.0.1:8787"   # solar_monitor 원래 대시보드(메인PC 에서만 열림)
 AI_MODEL = "claude-sonnet-4-5"   # AI 질문창 모델 (Anthropic API)
 # AI 질문창 API 키 파일. 정확한 경로를 알면 AI_KEY_FILE 에 적는다(가장 먼저 본다).
 # 비워두면 환경변수 ANTHROPIC_API_KEY → DATA_DIR → Downloads 바로 아래 폴더 순으로 AI_KEY_NAMES 이름을 찾는다.

@@ -54,7 +54,7 @@ def _copy_now():
 
 
 def render(me=None):
-    admin = (me or {}).get("role", "관리자") == "관리자"     # 직원도 화면은 똑같이 본다(금액 포함, v1.21.3)
+    admin = (me or {}).get("role", "관리자") in ("관리자", "최고관리자")     # 직원도 화면은 똑같이 본다(금액 포함, v1.21.3)
     sig = _sig()
     data = _load(sig) if sig else ""
     _BOARD(data=data, stamp="|".join(f"{n}:{t}" for n, t in sig), admin=admin, key="banagong_board", default=None)

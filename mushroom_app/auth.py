@@ -8,8 +8,11 @@
 - 비밀번호 = 숫자만, PIN_MIN 자리 이상. 너무 뻔한 숫자(1111·123456 등)는 막는다.
 
 등급(role)
-  관리자 : 모든 페이지
-  직원   : 원가·재고 대사·데이터 관리·계정 관리만 빼고 전부 (STAFF_HIDE 에서 조정)
+  최고관리자 : 모든 페이지 + 계정 관리(계정 만들기·비밀번호·등급·접속 기록)·자산 분석·태양광 — v1.44.0 신설
+  관리자     : 계정 관리·자산 분석·태양광(SUPER_ONLY)만 빼고 전부
+  직원       : 원가·경영 자료·재고 대사·데이터 관리·계정 관리·업무일지를 빼고 전부 (STAFF_HIDE 에서 조정)
+등급을 볼 때는 문자열을 직접 견주지 말고 is_admin(me) / is_super(me) 를 쓴다(최고관리자도 관리자 권한을 다 가진다).
+최고관리자가 한 명도 없으면 config.SUPER_ADMINS 에 적힌 계정을 자동으로 올린다(ensure_super — 처음 한 번).
 """
 import os, re, sys, json, hmac, base64, getpass, secrets, hashlib, time, unicodedata
 from . import config as C
@@ -17,13 +20,30 @@ from . import config as C
 USERS = os.path.join(C.DATA_DIR, "users.json")
 ITER = 200_000
 PIN_MIN = 8          # 숫자 비밀번호 최소 자릿수. 8자리면 잠금 규칙과 합쳐 사실상 못 뚫는다
-ROLES = ("관리자", "직원")
+SUPER, ADMIN, STAFF = "최고관리자", "관리자", "직원"
+ROLES = (SUPER, ADMIN, STAFF)
+ADMIN_ROLES = (SUPER, ADMIN)          # 관리자 권한(직원에게 감춘 화면·기능)을 가진 등급
 # 등급별로 볼 수 있는 페이지
 PAGES_ALL = ["개요", "일일 확인", "배치 탐색기", "배치 이력", "계절·월별 비교", "배양실", "종균·액탱크",
              "살균", "원가", "재고 대사", "이상 감시", "수리 이력", "업무일지", "보고서", "자료실", "조직도", "AI 질문", "데이터 관리", "계정 관리",
-             "반가공 현황", "경영 자료"]   # 조직도는 v1.38.0 (모든 계정). 반가공 현황·경영 자료는 맨 끝 — 메뉴 구분선 아래에 따로 보인다(app._nav_css). 경영 자료는 반가공 현황 아래(v1.26.7)
-STAFF_HIDE = ("원가", "경영 자료", "재고 대사", "데이터 관리", "계정 관리", "업무일지")   # 직원에게 감출 페이지 — 여기만 고치면 된다 (업무일지는 v1.32.0 관리자 전용, 반가공 현황은 v1.21.3부터 직원도 봄, 경영 자료는 v1.25.0 관리자 전용)
+             "반가공 현황", "경영 자료", "자산 분석", "태양광"]   # 조직도는 v1.38.0 (모든 계정). 반가공 현황·경영 자료는 맨 끝 — 메뉴 구분선 아래에 따로 보인다(app._nav_css). 경영 자료는 반가공 현황 아래(v1.26.7)
+STAFF_HIDE = ("원가", "경영 자료", "재고 대사", "데이터 관리", "계정 관리", "업무일지", "자산 분석", "태양광")   # 직원에게 감출 페이지 — 여기만 고치면 된다 (업무일지는 v1.32.0 관리자 전용, 반가공 현황은 v1.21.3부터 직원도 봄, 경영 자료는 v1.25.0 관리자 전용)
+SUPER_ONLY = ("계정 관리", "자산 분석", "태양광")          # 최고관리자만 보는 페이지 (v1.44.0) — 관리자에게도 감춘다. 자산 분석·태양광은 메뉴 맨 아래
 PAGES_STAFF = [p for p in PAGES_ALL if p not in STAFF_HIDE]
+PAGES_ADMIN = [p for p in PAGES_ALL if p not in SUPER_ONLY]
+
+
+def _role_of(x):
+    return x.get("role") if isinstance(x, dict) else x
+
+
+def is_admin(x):
+    """관리자 권한이 있는가 — 사용자 dict 또는 등급 문자열. 최고관리자 포함."""
+    return _role_of(x) in ADMIN_ROLES
+
+
+def is_super(x):
+    return _role_of(x) == SUPER
 
 _FAILS = {}          # 아이디별 최근 실패 (메모리)
 MAX_FAIL, LOCK_SEC = 5, 300          # 5회 틀리면 5분, 그 뒤로는 틀릴 때마다 점점 길게
@@ -232,31 +252,53 @@ def log_change(who, what):
 
 
 def admins(users=None):
+    """관리자 권한을 가진 계정(최고관리자 포함)."""
     users = load() if users is None else users
-    return [k for k, v in users.items() if v.get("role") == "관리자"]
+    return [k for k, v in users.items() if v.get("role") in ADMIN_ROLES]
+
+
+def supers(users=None):
+    users = load() if users is None else users
+    return [k for k, v in users.items() if v.get("role") == SUPER]
+
+
+def ensure_super(users=None):
+    """최고관리자가 한 명도 없으면 config.SUPER_ADMINS 에 적힌 계정(있는 것 중 첫째)을 최고관리자로 올린다.
+    v1.44.0 을 처음 띄울 때 한 번 일어난다. 이미 한 명이라도 있으면 아무것도 하지 않는다(화면에서 바꾼 것을 되돌리지 않음)."""
+    users = load() if users is None else users
+    if not users or supers(users):
+        return users
+    for name in getattr(C, "SUPER_ADMINS", ()):
+        uid = norm(name)
+        if uid in users:
+            users[uid]["role"] = SUPER
+            save(users)
+            log_change("-", f"등급 변경 {uid} → {SUPER} (자동: 최고관리자 신설)")
+            break
+    return users
 
 
 def set_role(uid, role, by="-"):
-    """등급 바꾸기. 마지막 관리자를 직원으로 내리는 것은 막는다."""
+    """등급 바꾸기. 마지막 최고관리자를 내리는 것은 막는다(계정 관리 화면에 아무도 못 들어가게 되므로)."""
     uid = norm(uid); users = load()
     if uid not in users or role not in ROLES:
         return "없는 계정이거나 등급이 올바르지 않습니다."
-    if role != "관리자" and users[uid].get("role") == "관리자" and len(admins(users)) <= 1:
-        return "마지막 남은 관리자입니다. 다른 사람을 관리자로 올린 뒤에 바꾸세요."
+    if role != SUPER and users[uid].get("role") == SUPER and len(supers(users)) <= 1:
+        return "마지막 남은 최고관리자입니다. 다른 사람을 최고관리자로 올린 뒤에 바꾸세요."
     users[uid]["role"] = role; save(users)
     log_change(by, f"등급 변경 {uid} → {role}")
     return None
 
 
 def delete_user(uid, by="-"):
-    """계정 지우기. 자기 자신과 마지막 관리자는 못 지운다."""
+    """계정 지우기. 자기 자신과 마지막 최고관리자는 못 지운다."""
     uid = norm(uid); users = load()
     if uid not in users:
         return "없는 계정입니다."
     if uid == norm(by):
         return "자기 계정은 지울 수 없습니다."
-    if users[uid].get("role") == "관리자" and len(admins(users)) <= 1:
-        return "마지막 남은 관리자는 지울 수 없습니다."
+    if users[uid].get("role") == SUPER and len(supers(users)) <= 1:
+        return "마지막 남은 최고관리자는 지울 수 없습니다."
     users.pop(uid); save(users); _FAILS.pop(uid, None); sessions_drop_user(uid)
     log_change(by, f"계정 삭제 {uid}")
     return None
@@ -272,7 +314,9 @@ def is_locked(uid):
 
 
 def can_see(role):
-    return PAGES_ALL if role == "관리자" else PAGES_STAFF
+    if role == SUPER:
+        return PAGES_ALL
+    return PAGES_ADMIN if role == ADMIN else PAGES_STAFF
 
 
 # ───────────────────────── 화면 ─────────────────────────
@@ -304,9 +348,9 @@ def gate():
     """로그인 화면. 통과하면 사용자 dict, 아니면 화면을 세우고 멈춘다.
     사용자 파일이 아예 없으면 로그인을 걸지 않는다(사내망 전용으로 쓰던 그대로)."""
     import streamlit as st
-    users = load()
+    users = ensure_super(load())
     if not users:
-        return {"id": "-", "name": "", "role": "관리자", "무인증": True}
+        return {"id": "-", "name": "", "role": SUPER, "무인증": True}      # 계정이 하나도 없을 때: 첫 계정을 만들 수 있게 전부 열어 둔다
     if st.session_state.get("_user"):
         return st.session_state["_user"]
     tok = _cookie_get(COOKIE)                     # 이 브라우저에 로그인 표식이 남아 있나
@@ -400,7 +444,7 @@ def main(argv=None):
             print(f"'{uid}' 계정이 없습니다."); return 1
         role = None
         if cmd == "add":
-            role = input("등급 [관리자/직원] (그냥 엔터면 직원): ").strip() or "직원"
+            role = input("등급 [최고관리자/관리자/직원] (그냥 엔터면 직원): ").strip() or "직원"
             if role not in ROLES:
                 print(f"등급은 {' 또는 '.join(ROLES)} 중 하나여야 합니다."); return 1
         pw = _ask_pw()
@@ -412,12 +456,17 @@ def main(argv=None):
     if cmd == "role" and len(argv) >= 3:
         uid, role = norm(argv[1]), argv[2].strip()
         if uid not in users or role not in ROLES:
-            print("아이디를 찾을 수 없거나 등급이 올바르지 않습니다."); return 1
-        users[uid]["role"] = role; save(users); print(f"{uid} → {role}"); return 0
+            print(f"아이디를 찾을 수 없거나 등급이 올바르지 않습니다({' / '.join(ROLES)})."); return 1
+        err = set_role(uid, role, "메인PC")
+        if err:
+            print(err); return 1
+        print(f"{uid} → {role}"); return 0
     if cmd == "remove" and len(argv) >= 2:
         uid = norm(argv[1])
         if uid not in users:
             print("없는 아이디입니다."); return 1
+        if users[uid].get("role") == SUPER and len(supers(users)) <= 1:
+            print("마지막 남은 최고관리자는 지울 수 없습니다."); return 1
         if input(f"{uid} 계정을 지울까요? (y) ").strip().lower() != "y":
             return 1
         users.pop(uid); save(users); print("지웠습니다."); return 0

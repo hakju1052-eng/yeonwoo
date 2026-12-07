@@ -16,7 +16,7 @@ echo   === 스마트팜 계정 관리 ===
 echo    1. 계정 목록 보기
 echo    2. 계정 새로 만들기
 echo    3. 비밀번호 바꾸기
-echo    4. 등급 바꾸기 ^(관리자 / 직원^)
+echo    4. 등급 바꾸기 ^(최고관리자 / 관리자 / 직원^)
 echo    5. 계정 지우기
 echo    0. 끝내기
 echo.
@@ -50,7 +50,7 @@ goto menu
 set "U="
 set /p "U=  이름: "
 set "R="
-set /p "R=  등급(관리자 또는 직원): "
+set /p "R=  등급(최고관리자, 관리자, 직원 중 하나): "
 if not "%U%"=="" python -m mushroom_app.auth role "%U%" "%R%"
 goto menu
 

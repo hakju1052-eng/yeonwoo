@@ -80,7 +80,7 @@ def _err(df):
 
 def render(ver, me):
     st.title("경영 자료")
-    if me.get("role") != "관리자" and not me.get("무인증"):
+    if me.get("role") not in ("관리자", "최고관리자") and not me.get("무인증"):
         st.error("관리자만 볼 수 있습니다."); return
     st.session_state["_office_me"] = me.get("name") or me.get("id") or ""
     src = O.root()

@@ -302,12 +302,15 @@ SYSTEM = f"""당신은 '{C.APP_NAME}' 앱 안의 데이터 도우미입니다. �
 """
 
 
+_ADMIN = ("관리자", "최고관리자")          # 관리자 권한 등급 (auth.ADMIN_ROLES 와 같게 — v1.44.0)
+
+
 def system_for(ctx=None, role="관리자"):
     """지금 보고 있는 화면을 지시문 끝에 붙인다. 등급이 직원이면 볼 수 없는 자료도 알려준다."""
     out = SYSTEM
     if ctx:
         out += "\n지금 사용자가 보고 있는 화면: " + ctx + "\n질문에 '이 배치'·'이 방'·'여기' 처럼 가리키는 말이 나오면 이 화면을 뜻합니다."
-    if role != "관리자":
+    if role not in _ADMIN:
         out += ("\n이 사용자는 '직원' 등급이라 원가·매출·재고 대사·수리비 자료를 볼 수 없습니다. "
                 "그 쪽 질문에는 자료를 찾지 말고 '권한이 없어 알려드릴 수 없습니다. 관리자에게 문의하세요' 라고만 답합니다.")
     return out
@@ -319,7 +322,7 @@ HIDE_FOR_STAFF = ("cost_monthly", "sales", "stock_recon_paengi", "stock_recon_ss
 
 def loaders_for(loaders, role):
     """등급에 맞는 표만 남긴다."""
-    if role == "관리자":
+    if role in _ADMIN:
         return loaders
     return {k: v for k, v in loaders.items() if k not in HIDE_FOR_STAFF}
 

@@ -53,7 +53,7 @@ def main():
         st.caption("경영 자료는 따로 떠 있는 화면입니다(본 앱이 느려지지 않게). 계정·로그인은 본 앱과 같습니다.")
         if not me.get("무인증"):
             st.divider(); auth.sidebar_box()
-    if me.get("role") != "관리자" and not me.get("무인증"):
+    if not auth.is_admin(me) and not me.get("무인증"):
         st.error("관리자만 볼 수 있습니다."); return
     if not me.get("무인증") and not st.session_state.get("_office_logged"):
         st.session_state["_office_logged"] = True

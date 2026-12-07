@@ -195,7 +195,7 @@ def render(me=None):
     if d.get("메모"):
         st.caption(d["메모"])
 
-    admin = bool(me) and (me.get("role") == "관리자" or me.get("무인증"))
+    admin = bool(me) and (me.get("role") in ("관리자", "최고관리자") or me.get("무인증"))
     if not admin:
         return
     with st.expander("조직도 고치기 (관리자)"):

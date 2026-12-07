@@ -1120,7 +1120,7 @@ def page_repairs(ver, me):
     PP = PP[(PP["방"] != "") & ~PP["_key"].str.contains("공용")]      # 방·냉동기 하나로 콕 집힌 수리만
     top = PP["_key"].value_counts()
     m4.metric("가장 잦은 곳", top.index[0] if len(top) else "—", f"{int(top.iloc[0])}건" if len(top) else None, delta_color="off")
-    is_admin = me.get("role") == "관리자"
+    is_admin = auth.is_admin(me)
     names = ["방별 한눈에", "설비 가동률", "장소별 이력", "전체 목록", "분류·월별"] + (["수리비 (완료 보고서)"] if is_admin else [])
     TB = dict(zip(names, st.tabs([n + " 🔒" if n.startswith("수리비") else n for n in names])))   # 🔒 = 관리자에게만 보이는 탭
 
@@ -2657,11 +2657,11 @@ def page_data(ver):
 
 
 # ───────────────────────── 메인 ─────────────────────────
-# ───────────────────────── 페이지: 계정 관리 (관리자 전용) ─────────────────────────
+# ───────────────────────── 페이지: 계정 관리 (최고관리자 전용, v1.44.0) ─────────────────────────
 def page_users(ver, me):
     st.title("계정 관리")
-    if me["role"] != "관리자":
-        st.error("관리자만 쓸 수 있습니다."); return
+    if not auth.is_super(me):
+        st.error("최고관리자만 쓸 수 있습니다."); return
     try:
         if st.context.headers.get("x-forwarded-proto", "") != "https" and "localhost" not in str(st.context.headers.get("host", "")):
             st.caption("⚠ 사내망 주소(http)로 접속 중입니다. 여기서 입력하는 비밀번호는 사내망 안에서 암호화되지 않은 채 오갑니다. "
@@ -2676,7 +2676,8 @@ def page_users(ver, me):
         left = auth.is_locked(k)
         rows.append({"이름": k, "등급": v.get("role", "직원"), "상태": f"잠김 {left//60+1}분" if left else "정상"})
     st.dataframe(pd.DataFrame(rows), hide_index=True, **_FULL, height=min(420, 60 + 36 * max(len(rows), 1)))
-    st.caption(f"{len(users)}명 · 관리자 {len(auth.admins(users))}명. 비밀번호는 해시로만 저장되어 관리자도 볼 수 없습니다. "
+    st.caption(f"{len(users)}명 · 최고관리자 {len(auth.supers(users))}명 · 관리자 {len(auth.admins(users)) - len(auth.supers(users))}명. "
+               "최고관리자만 이 화면(계정·등급·접속 기록)을 봅니다. 비밀번호는 해시로만 저장되어 최고관리자도 볼 수 없습니다. "
                f"잊었으면 새로 정해 주세요. 변경 기록: `{auth.LOG}`")
 
     t1, t2, t3, t4 = st.tabs(["계정 추가", "비밀번호 · 등급", "계정 지우기", "접속 기록"])
@@ -2685,7 +2686,7 @@ def page_users(ver, me):
         with st.form("u_add", clear_on_submit=True):
             c1, c2 = st.columns([2, 1])
             nid = c1.text_input("이름", placeholder="한글 그대로 (동명이인은 김철수2)")
-            nrole = c2.selectbox("등급", auth.ROLES, index=1)
+            nrole = c2.selectbox("등급", auth.ROLES, index=auth.ROLES.index(auth.STAFF))
             c3, c4 = st.columns(2)
             p1 = c3.text_input("비밀번호", type="password", placeholder=f"숫자 {auth.PIN_MIN}자리 이상")
             p2 = c4.text_input("한 번 더", type="password")
@@ -2730,7 +2731,7 @@ def page_users(ver, me):
                     auth.log_change(me["id"], f"비밀번호 변경 {who}")
                     st.success(f"{who} 비밀번호를 바꿨습니다."); st.rerun()
             c1, c2 = st.columns(2)
-            newrole = c1.selectbox("등급", auth.ROLES, index=auth.ROLES.index(cur), key="u_role")
+            newrole = c1.selectbox("등급", auth.ROLES, index=auth.ROLES.index(cur) if cur in auth.ROLES else auth.ROLES.index(auth.STAFF), key="u_role")
             if c1.button("등급 바꾸기", use_container_width=True):
                 err = auth.set_role(who, newrole, me["id"])
                 (st.error(err) if err else (st.success(f"{who} → {newrole}"), st.rerun()))
@@ -2954,7 +2955,7 @@ def _nav_css(allowed):
     """왼쪽 메뉴: '반가공 현황' 위에 구분선을 그어 스마트팜 메뉴와 나눠 보이게 한다. 관리자는 그 아래 '경영 자료'가 더 있다.
     라디오 하나를 그대로 쓰고 CSS 로 선만 긋는다(선택·등급·접속 기록·맨 위로 올리기 동작은 그대로).
     반가공 현황이 목록 끝(또는 끝에서 둘째)에 있을 때만 적용. 선택자는 스트림릿 버전과 상관없이 '라디오 묶음의 n번째 칸'만 본다."""
-    if not allowed or NAV_LAST not in allowed[-2:]:
+    if not allowed or NAV_LAST not in allowed[-4:]:          # 그 아래에 경영 자료(관리자) · 자산 분석 · 태양광(최고관리자)까지 올 수 있다
         return ""
     nth = len(allowed) - allowed.index(NAV_LAST)          # 끝에서 몇 번째인가 (1 = 마지막)
     g = '[role="radiogroup"][aria-label="페이지"]'
@@ -3046,13 +3047,16 @@ def main():
             c_ti.markdown(f"### {C.APP_NAME}")
         else:
             st.markdown(f"### 🍄 {C.APP_NAME}")
-        # 관리자에게만 보이는 메뉴(auth.STAFF_HIDE)는 이름 뒤에 🔒 (v1.43.1). 보이는 글자만 바뀌고 고른 값은 메뉴 이름 그대로다.
-        lock = set(auth.STAFF_HIDE) if me.get("role") == "관리자" and not me.get("무인증") else set()
-        page = st.radio("페이지", allowed, label_visibility="collapsed", format_func=lambda p: f"{p} 🔒" if p in lock else p)
+        # 관리자에게만 보이는 메뉴(auth.STAFF_HIDE)는 이름 뒤에 🔒 (v1.43.1), 최고관리자에게만 보이는 메뉴(auth.SUPER_ONLY)는 🔑 (v1.44.0).
+        # 보이는 글자만 바뀌고 고른 값은 메뉴 이름 그대로다.
+        lock = set(auth.STAFF_HIDE) if auth.is_admin(me) and not me.get("무인증") else set()
+        key_ = set(auth.SUPER_ONLY) if auth.is_super(me) and not me.get("무인증") else set()
+        page = st.radio("페이지", allowed, label_visibility="collapsed",
+                        format_func=lambda p: f"{p} 🔑" if p in key_ else (f"{p} 🔒" if p in lock else p))
         crop = st.radio("작물", ["팽이", "새송이"], horizontal=True) if page in ("배치 탐색기", "계절·월별 비교") else None
         st.divider()
         if lock:
-            st.caption("🔒 관리자에게만 보이는 메뉴")
+            st.caption("🔒 관리자에게만 보이는 메뉴" + (" · 🔑 최고관리자에게만" if key_ else ""))
         v = _ver()
         env_p = os.path.join(C.CACHE_DIR, "env_daily.parquet")
         if os.path.exists(env_p):
@@ -3121,6 +3125,12 @@ def main():
         page_ai(v)
     elif page == "계정 관리":
         page_users(v, me)
+    elif page == "자산 분석":                        # 최고관리자 전용 (v1.44.0)
+        from mushroom_app import page_asset as PA
+        PA.render(me)
+    elif page == "태양광":                           # 최고관리자 전용 (v1.44.0)
+        from mushroom_app import page_solar as PS
+        PS.render(me)
     elif page == "반가공 현황":
         PB.render(me)
     else:
