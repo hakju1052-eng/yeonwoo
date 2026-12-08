@@ -90,6 +90,8 @@ def render(ver=None):
     if not recs:
         st.info(f"아직 읽은 업무일지가 없습니다. 사본 폴더: `{WL.base_dir()}` (mirror_nas.bat 이 Z:\\업무일지 를 복사) — 아래 '지금 다시 읽기'.")
         _reload_box(D)
+        st.subheader("주간회의록")
+        _meeting_tab()
         return
     st.markdown(CSS, unsafe_allow_html=True)
     people = sorted({r["who"] for r in recs})
@@ -118,18 +120,29 @@ def render(ver=None):
     k3.metric("이슈 줄", f"{n_iss}개", help="고장·누수·오염·불량·지연·빈대 같은 낱말이 든 줄 (매일 같은 양식 문구는 뺌)")
     k4.metric("가장 최근 보고", _dlabel(max(r["d"] for r in recs)))
 
-    t1, t2, t3, t4 = st.tabs(["📅 날짜별", "⚠️ 이슈 모아보기", "👤 작성 현황", "📄 문서·파일"])
+    t1, t2, t5, t3, t4 = st.tabs(["📅 날짜별", "⚠️ 이슈 모아보기", "📋 주간회의록", "👤 작성 현황", "📄 문서·파일"])
     with t1:
         show_rep = st.toggle("매일 같은 양식 줄도 보기", value=False, key="wl_rep",
                              help="양식에 늘 적혀 있는 줄(예: '접종기 분해 청소 매일')은 기본으로 접어 둡니다")
         _by_day(Y, q, show_rep)
     with t2:
         _issues(X, q)
+    with t5:
+        _meeting_tab()
     with t3:
         _status(recs, today)
     with t4:
         _docs(D, q)
     _reload_box(D)
+
+
+def _meeting_tab():
+    """주간회의록 (v1.45.0) — 회의록 화면이 멈춰도 업무일지 나머지 탭은 그대로 보이게 따로 감싼다."""
+    try:
+        from . import page_meeting
+        page_meeting.render_tab()
+    except Exception as e:
+        st.error(f"주간회의록 화면을 그리다 멈췄습니다: {type(e).__name__}: {e}")
 
 
 def _by_day(Y, q, show_rep):
