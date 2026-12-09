@@ -156,10 +156,17 @@ def _detail(T, D, kind, day):
         V["배양일수"] = R["배양·재배일수"]; V["배양출고(병)"] = R["처리"]; V["불량(병)"] = R["불량"]; V["균긁기(병)"] = R["작업량"]
         V["불량률%"] = R["불량률%"].round(2); V["탱크"] = R["탱크"]
     else:
-        V["균긁기일"] = R["균긁기일"].dt.strftime("%m/%d"); V["재배일수"] = R["배양·재배일수"]; V["작업수량(병)"] = R["처리"]; V["LOSS(병)"] = R["불량"]
+        V["균긁기일"] = R["균긁기일"].dt.strftime("%m/%d"); V["발이실"] = R["발이실"]
+        V["균긁기 불량률%"] = R["긁기불량률%"].round(2); V["균긁기 불량(병)"] = R["긁기불량"]
+        V["재배일수"] = R["배양·재배일수"]; V["작업수량(병)"] = R["처리"]; V["LOSS(병)"] = R["불량"]
         V["권지수량(병)"] = R["작업량"]; V["LOSS율%"] = R["불량률%"].round(2)
+        loose = sorted({str(x) for x in R["긁기기준"].dropna() if x != "방"})
+        note = "균긁기 불량률 = 그 병을 균긁기한 날(균긁기일)·같은 발이실의 불량률." + (
+            f" 이 날 일부 줄은 균긁기 기록과 방이 바로 맞지 않아 다음 기준으로 넣었습니다: {' / '.join(loose)}." if loose else "")
     V["비고"] = R["비고"]; V["출처"] = R["출처"]
     st.dataframe(V, hide_index=True, **_FULL)
+    if kind != "균긁기":
+        st.caption(note)
 
 
 def _year_heat(D, kind, th, months):
@@ -251,7 +258,9 @@ def render(ver=None):
                 for c in ("날짜", "접종일", "균긁기일"):
                     X[c] = pd.to_datetime(X[c]).dt.strftime("%Y-%m-%d")
                 X["불량률%"] = X["불량률%"].round(2)
-                X = X.drop(columns=["균긁기일"] if k == "균긁기" else ["탱크"])
+                X = X.drop(columns=["균긁기일", "발이실", "긁기불량률%", "긁기불량", "긁기기준"] if k == "균긁기" else ["탱크"])
+                if k != "균긁기":
+                    X["긁기불량률%"] = X["긁기불량률%"].round(2)
                 st.markdown(f"**{k}** {len(X)}줄")
                 st.dataframe(X, hide_index=True, **_FULL, height=min(420, 38 + 35 * len(X)))
                 st.download_button(f"⬇ {k} {month} CSV", X.to_csv(index=False).encode("utf-8-sig"), file_name=f"{k}_{month}.csv", mime="text/csv", key=f"df_dl_{k}")

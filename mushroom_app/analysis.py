@@ -391,8 +391,11 @@ def defect_rows(kind="균긁기"):
     배양소관리(배양센터)와 팽이재배일보(재배 관리자) 두 문서를 날짜별로 견주어, 그날 처리 병수 합이 더 큰 쪽(1% 넘게 차이 날 때),
     같으면 줄이 더 잘게 나뉜 쪽을 쓴다. 12월부터 새송이 재배사로 들어가는 팽이(2동5 등)는 재배일보에만 줄이 따로 있고,
     배양소관리는 한 줄에 합치거나(12/2·12/3) 빠뜨린 날(12/4·12/5·12/7 권지)이 있어서다.
-    반환 [날짜, 방, 접종일, 균긁기일(권지만), 처리, 불량, 작업량, 불량률%, 탱크(균긁기만), 비고, 출처]"""
-    cols = ["날짜", "방", "접종일", "균긁기일", "처리", "불량", "작업량", "불량률%", "탱크", "비고", "출처"]
+    반환 [날짜, 방, 접종일, 균긁기일(권지만), 처리, 불량, 작업량, 불량률%, 탱크(균긁기만), 비고, 출처,
+          발이실·긁기불량률%·긁기불량·긁기기준(권지만 — 그 병을 균긁기했을 때의 불량, v1.50.0)]
+    긁기기준: '방' = 같은 균긁기일·같은 발이실(재배사) 줄 / '합친 줄' = 그 방이 다른 방과 한 줄로 적힌 날 /
+    '같은 날 … 줄(방 번호가 다르게 적힘)' = 두 문서의 방 번호가 달라 그날 하나뿐인 같은 종류 줄 / '그날 전체' = 그래도 안 맞아 그날 합계."""
+    cols = ["날짜", "방", "접종일", "균긁기일", "처리", "불량", "작업량", "불량률%", "탱크", "비고", "출처", "발이실", "긁기불량률%", "긁기불량", "긁기기준"]
     if kind == "균긁기":
         A_, B_ = etl_logs.load("cult_scrape_paengi"), etl_logs.load("kwon_scrape_paengi")
         dcol, qcol, wcol, base = "긁기일", "배양출고", "균긁기량", "발이실"
@@ -420,8 +423,8 @@ def defect_rows(kind="균긁기"):
         return out
 
     Ca, Kw = norm(A_, "배양소관리"), norm(B_, "재배일보")
+    S = defect_rows("균긁기") if kind != "균긁기" else None
     if kind != "균긁기" and len(Kw):          # 재배일보 권지 시트에는 접종일이 없다 → 같은 균긁기일·방의 균긁기 줄에서
-        S = defect_rows("균긁기")
         look = {(d, r): i for d, r, i in zip(S["날짜"], S["방"], S["접종일"]) if pd.notna(i)}
         day1 = S.dropna(subset=["접종일"]).groupby("날짜")["접종일"].agg(lambda x: x.iloc[0] if x.nunique() == 1 else pd.NaT)
         Kw["접종일"] = [look.get((d, b), day1.get(d, pd.NaT)) if pd.notna(d) else pd.NaT for d, b in zip(Kw["균긁기일"], Kw["_bal"])]
@@ -441,6 +444,34 @@ def defect_rows(kind="균긁기"):
     if T.empty:
         return pd.DataFrame(columns=cols)
     T["불량률%"] = 100 * T["불량"] / T["처리"]
+    T["발이실"], T["긁기불량률%"], T["긁기불량"], T["긁기기준"] = None, np.nan, np.nan, None
+    if kind != "균긁기" and S is not None and len(S):     # 권지 줄마다 그 병의 균긁기 불량 (v1.50.0)
+        T["발이실"] = T["_bal"] if "_bal" in T else None
+        by_day = {d: g for d, g in S.groupby("날짜")}
+        out = []
+        for d, bal in zip(T["균긁기일"], T["발이실"]):
+            g = by_day.get(d) if pd.notna(d) else None
+            if g is None:
+                out.append((np.nan, np.nan, None)); continue
+            want = set(str(bal).split(" · ")) if bal else set()
+            hit, how = None, None
+            if want:
+                same = g[g["방"] == bal]
+                part = g[g["방"].map(lambda x: want <= set(str(x).split(" · ")))]
+                if len(same):
+                    hit, how = same, "방"
+                elif len(part):
+                    hit, how = part, "합친 줄"
+            if hit is None and want:                 # 방 번호가 두 문서에서 다르게 적힌 날(예: 2-3 ↔ 2-4): 그날 같은 종류(재배사/발이실) 줄이 하나뿐이면 그 줄
+                kind_of = lambda x: "재배사" if str(x).startswith("재배사") else "발이실"
+                same_kind = g[g["방"].map(kind_of) == kind_of(bal)]
+                if len(same_kind) == 1 and " · " not in str(same_kind["방"].iloc[0]):
+                    hit, how = same_kind, f"같은 날 {same_kind['방'].iloc[0]} 줄(방 번호가 다르게 적힘)"
+            if hit is None:
+                hit, how = g, "그날 전체"
+            q, b = hit["처리"].sum(), hit["불량"].sum()
+            out.append((100 * b / q if q else np.nan, b, how))
+        T["긁기불량률%"], T["긁기불량"], T["긁기기준"] = [x[0] for x in out], [x[1] for x in out], [x[2] for x in out]
     return T[cols].sort_values(["날짜", "방"]).reset_index(drop=True)
 
 
