@@ -435,7 +435,7 @@ def _keep_file_month(path, res):
     return out
 
 
-PARSE_RULES = {"ledger": 3, "bottling": 4, "cult_scrape_paengi": 2}   # 읽는 규칙이 바뀌면 숫자를 올린다 → 그 자료를 내는 파일을 수정시각과 상관없이 다시 읽는다
+PARSE_RULES = {"ledger": 3, "bottling": 4, "cult_scrape_paengi": 2, "kwon_kwonji": 2}   # 읽는 규칙이 바뀌면 숫자를 올린다 → 그 자료를 내는 파일을 수정시각과 상관없이 다시 읽는다
 
 
 def parse_ledger(wb, crop, path):
@@ -575,11 +575,18 @@ def _parse_kwon_chain(wb):
     for r in rows:
         d = _ts(r[0] if r else None)
         q = _fnum(col(hdr, r, "권지수량"))
-        gr = _fnum(col(hdr, r, "생육실"))
-        if pd.isna(d) or not q or q <= 0 or not gr:
+        gr_raw, bal_raw = memo(col(hdr, r, "생육실")), memo(col(hdr, r, "발이실"))
+        if pd.isna(d) or not q or q <= 0 or not gr_raw:
             continue
-        bal = _fnum(col(hdr, r, "발이실"))
+        # '2동5'·'2동1번'은 생육실 2번이 아니라 새송이 재배사로 들어간 팽이(전환 방)다 — 생육실 번호는 비우고 방_raw 에 그대로 둔다 (v1.47.0).
+        # 그전에는 숫자만 뽑아 생육실 2 로 읽었고, 같은 날 진짜 생육실 2번 줄과 겹쳐 한 줄이 사라졌다(2026-12-08).
+        ss = bool(re.search(r"\d\s*(?:동|-)\s*\d", gr_raw))
+        gr = None if ss else _fnum(gr_raw)
+        if not ss and not gr:
+            continue
+        bal = None if (bal_raw and re.search(r"\d\s*(?:동|-)\s*\d", bal_raw)) else _fnum(bal_raw)
         K.append({"권지일": d, "입상일": _first_date(col(hdr, r, "균긁기일"), d), "발이실": bal if bal and 1 <= bal <= 18 else None, "생육실": gr,
+                  "방_raw": gr_raw, "발이실_raw": bal_raw,
                   "입상량": _fnum(col(hdr, r, "작업수량")), "불량": _fnum(col(hdr, r, "LOSS")) or 0.0, "권지작업량": q, "비고": memo(col(hdr, r, "비고"))})
     if K:
         out["kwon_kwonji"] = pd.DataFrame(K)
@@ -1603,7 +1610,7 @@ def run(progress=None, force=False):
                  "electric": ["month", "meter"], "fuel": ["date", "fuel"], "ledger": ["crop", "month", "seq"],
                  "cult_inoc": ["일자", "품목"], "cult_scrape_paengi": ["긁기일", "방", "접종일"],
                  "cult_scrape_ss": ["긁기일", "방", "접종일"], "cult_kwonji": ["권지일", "생육실", "발이실"],
-                 "kwon_scrape_paengi": ["긁기일", "방"], "kwon_kwonji": ["권지일", "생육실"],
+                 "kwon_scrape_paengi": ["긁기일", "방"], "kwon_kwonji": ["권지일", "방_raw"] if "방_raw" in df else ["권지일", "생육실"],
                  "kwon_loads": ["crop", "입병일", "입병순번"],
                  "spawn_tanks": ["코드", "탱크NO"], "tank_daily": ["date"], "loads": ["crop", "입병일", "입병순번"], "sales": ["crop", "month"],
                  "repairs": ["date", "시트", "내용"], "repair_costs": ["date", "시트", "수리명", "수리비", "내용"]}[k]

@@ -141,6 +141,15 @@ def load_process_alerts(ver, d1, d2):
 
 
 @st.cache_data(max_entries=4, show_spinner=False)
+def load_stocked_no_data(ver, day):
+    """입상한 방인데 유니팜 자료가 없는 방 (v1.46.0)"""
+    try:
+        return A.stocked_no_data(day)
+    except Exception:
+        return pd.DataFrame()
+
+
+@st.cache_data(max_entries=4, show_spinner=False)
 def load_loads_status(ver, day):
     """솥 단위 기록이 어디까지 들어와 있는지 (v1.41.0)"""
     try:
@@ -1579,6 +1588,15 @@ def page_checklist(ver):
     else:
         st.success(f"최근 {days}일 접종 배지온도·냉각 느림·과냉·살균 지연 없음"
                    + (f" — 솥 단위 기록은 {LS['입병']:%m/%d} 입병분까지" if LS.get("입병") is not None else ""))
+
+    # 입상해 키우는 중인데 유니팜 자료가 안 들어오는 방 (v1.46.0) — 전환 방(새송이 재배사로 옮긴 팽이)
+    st.subheader("유니팜 자료 — 입상한 방")
+    ND = load_stocked_no_data(ver, str(today.date()))
+    if len(ND):
+        st.error(f"**입상한 방인데 유니팜 자료가 없는 방 {len(ND)}개** — 환경을 기록·감시하지 못하고 있습니다. 현장 제어반·통신(인터넷) 연결을 확인하세요.\n\n"
+                 + "\n".join(f"- **{r['방']}**: {r['내용']}" for _, r in ND.iterrows()))
+    else:
+        st.success("새송이 재배사로 옮긴 팽이 방(입상한 방)은 모두 유니팜 자료가 들어오고 있습니다.")
 
     st.subheader(f"{first:%m/%d (%a)} 항목별 기록")
     V = T[["구분", "항목", first]].copy()
@@ -3097,6 +3115,9 @@ def main():
         page_compare(v, crop)
     elif page == "배양실":
         page_cult(v)
+    elif page == "균긁기·권지 이력":
+        from mushroom_app import page_defect
+        page_defect.render(v)
     elif page == "종균·액탱크":
         page_spawn(v)
     elif page == "살균":

@@ -368,6 +368,95 @@ def kwonji_paengi_raw():
         return etl_logs.load("cult_kwonji")
 
 
+# ───────────────────────── 균긁기·권지 이력 달력 (v1.47.0) ─────────────────────────
+def _room_label(raw, no, base):
+    """방 표시. '3동5'·'2동1번'·'1-4' = 새송이 재배사로 들어간 팽이 → '재배사 3-5', 숫자 = '발이실 6'·'생육실 2'. '5,3-4' 처럼 섞여 있으면 둘 다."""
+    t = str(raw).strip() if raw is not None and str(raw) not in ("", "nan", "None") else ""
+    out = []
+    for part in re.split(r"[,/·]\s*", t) if t else []:
+        m = re.search(r"(\d)\s*(?:동|-)\s*(\d{1,2})", part)
+        if m:
+            out.append(f"재배사 {m.group(1)}-{int(m.group(2))}")
+        elif re.fullmatch(r"\d{1,2}(?:\.0)?\s*(?:번|호|실)?", part.strip()):
+            out.append(f"{base} {int(float(re.sub(r'[^0-9.]', '', part)))}")
+        elif part.strip():
+            out.append(part.strip())
+    if not out and no is not None and pd.notna(no):
+        out.append(f"{base} {int(no)}")
+    return " · ".join(dict.fromkeys(out))
+
+
+def defect_rows(kind="균긁기"):
+    """균긁기·권지 불량 이력(팽이)을 줄 단위로 — 달력 화면용 (v1.47.0).
+    배양소관리(배양센터)와 팽이재배일보(재배 관리자) 두 문서를 날짜별로 견주어, 그날 처리 병수 합이 더 큰 쪽(1% 넘게 차이 날 때),
+    같으면 줄이 더 잘게 나뉜 쪽을 쓴다. 12월부터 새송이 재배사로 들어가는 팽이(2동5 등)는 재배일보에만 줄이 따로 있고,
+    배양소관리는 한 줄에 합치거나(12/2·12/3) 빠뜨린 날(12/4·12/5·12/7 권지)이 있어서다.
+    반환 [날짜, 방, 접종일, 균긁기일(권지만), 처리, 불량, 작업량, 불량률%, 탱크(균긁기만), 비고, 출처]"""
+    cols = ["날짜", "방", "접종일", "균긁기일", "처리", "불량", "작업량", "불량률%", "탱크", "비고", "출처"]
+    if kind == "균긁기":
+        A_, B_ = etl_logs.load("cult_scrape_paengi"), etl_logs.load("kwon_scrape_paengi")
+        dcol, qcol, wcol, base = "긁기일", "배양출고", "균긁기량", "발이실"
+    else:
+        A_, B_ = etl_logs.load("cult_kwonji"), etl_logs.load("kwon_kwonji")
+        dcol, qcol, wcol, base = "권지일", "입상량", "권지작업량", "생육실"
+
+    def norm(X, src):
+        if X is None or X.empty or dcol not in X:
+            return pd.DataFrame(columns=cols)
+        X = X.dropna(subset=[dcol]).copy()
+        X = X[pd.to_numeric(X[qcol], errors="coerce").fillna(0) > 0]
+        g = lambda c: X[c] if c in X else pd.Series([None] * len(X), index=X.index)
+        no = pd.to_numeric(g("방" if kind == "균긁기" else "생육실"), errors="coerce")
+        raw = g("방_raw")
+        out = pd.DataFrame({"날짜": pd.to_datetime(X[dcol]).dt.normalize(),
+                            "방": [_room_label(r, n, base) for r, n in zip(raw, no)],
+                            "접종일": pd.to_datetime(g("접종일"), errors="coerce"),
+                            "균긁기일": pd.to_datetime(g("입상일"), errors="coerce") if kind != "균긁기" else pd.NaT,
+                            "처리": pd.to_numeric(X[qcol], errors="coerce"), "불량": pd.to_numeric(g("불량"), errors="coerce").fillna(0),
+                            "작업량": pd.to_numeric(g(wcol), errors="coerce"),
+                            "탱크": g("탱크") if kind == "균긁기" else None, "비고": g("비고"), "출처": src})
+        if kind != "균긁기":
+            out["_bal"] = [_room_label(r, n, "발이실") for r, n in zip(g("발이실_raw"), pd.to_numeric(g("발이실"), errors="coerce"))]
+        return out
+
+    Ca, Kw = norm(A_, "배양소관리"), norm(B_, "재배일보")
+    if kind != "균긁기" and len(Kw):          # 재배일보 권지 시트에는 접종일이 없다 → 같은 균긁기일·방의 균긁기 줄에서
+        S = defect_rows("균긁기")
+        look = {(d, r): i for d, r, i in zip(S["날짜"], S["방"], S["접종일"]) if pd.notna(i)}
+        day1 = S.dropna(subset=["접종일"]).groupby("날짜")["접종일"].agg(lambda x: x.iloc[0] if x.nunique() == 1 else pd.NaT)
+        Kw["접종일"] = [look.get((d, b), day1.get(d, pd.NaT)) if pd.notna(d) else pd.NaT for d, b in zip(Kw["균긁기일"], Kw["_bal"])]
+    ta, tk = Ca.groupby("날짜")["처리"].agg(["sum", "size"]), Kw.groupby("날짜")["처리"].agg(["sum", "size"])
+    use_k = set()
+    for d in tk.index:
+        if d not in ta.index:
+            use_k.add(d); continue
+        sa, sk = ta.at[d, "sum"], tk.at[d, "sum"]
+        if sk > sa * 1.01 or (abs(sk - sa) <= sa * 0.01 and tk.at[d, "size"] > ta.at[d, "size"]):
+            use_k.add(d)
+    K2 = Kw[Kw["날짜"].isin(use_k)].copy()
+    if kind == "균긁기" and len(K2) and len(Ca):   # 탱크 번호는 배양소관리에만 있다 → 그날 것을 붙인다
+        tank = Ca.dropna(subset=["탱크"]).groupby("날짜")["탱크"].agg(lambda x: ", ".join(dict.fromkeys(str(v) for v in x)))
+        K2["탱크"] = K2["날짜"].map(tank)
+    T = pd.concat([Ca[~Ca["날짜"].isin(use_k)], K2], ignore_index=True)
+    if T.empty:
+        return pd.DataFrame(columns=cols)
+    T["불량률%"] = 100 * T["불량"] / T["처리"]
+    return T[cols].sort_values(["날짜", "방"]).reset_index(drop=True)
+
+
+def defect_daily(kind="균긁기"):
+    """날짜별 합계 [날짜, 처리, 불량, 불량률%, 방, 접종일, 탱크, 줄수, 출처]"""
+    T = defect_rows(kind)
+    if T.empty:
+        return pd.DataFrame(columns=["날짜", "처리", "불량", "불량률%", "방", "접종일", "탱크", "줄수", "출처"])
+    j = lambda x: " · ".join(dict.fromkeys(str(v) for v in x if v is not None and str(v) not in ("", "nan", "None", "NaT")))
+    D = T.groupby("날짜").agg(처리=("처리", "sum"), 불량=("불량", "sum"), 방=("방", j),
+                             접종일=("접종일", lambda x: j(pd.Timestamp(v).strftime("%m/%d") for v in x.dropna())),
+                             탱크=("탱크", j), 줄수=("처리", "size"), 출처=("출처", "first")).reset_index()
+    D["불량률%"] = 100 * D["불량"] / D["처리"]
+    return D
+
+
 def paengi_chain():
     """권지 일지 기준 사슬: 접종 → 균긁기(발이실 입상) → 권지(생육실 입실) → 수확."""
     K = _paengi_kwonji()
@@ -2777,6 +2866,37 @@ def loads_status(today=None, crop="팽이"):
                 "끊김": (now - last).days > int(C.RULES.get("loads_stale_days", 6)),
                 "출처": X.loc[pd.to_datetime(X["입병일"]) == last, "출처"].iloc[0] if "출처" in X else None})
     return out
+
+
+def stocked_no_data(today=None, env=None):
+    """입상해 키우는 중인데 유니팜 자료가 안 들어오는 방 (v1.46.0).
+    대상: 새송이 재배사로 옮긴 팽이(전환 방)의 지금 배치 — 입상 뒤 RULES['stocked_active_days'] 일 안이고 다음 입상이 없는 것.
+    판정: 그 방의 마지막 유니팜 기록일이 전체 수집의 마지막 날보다 이르면(오늘 자료가 다른 방엔 있는데 이 방엔 없음) '자료 없음'.
+    (진성 발이실·생육실처럼 가동 기록으로 판단하는 방은 이상 감시·카톡의 '기록 끊김'이 따로 본다 — 전환 방은 새송이를 끝내고 쉬던 방이라
+    최근 가동률로는 잡히지 않아서 따로 만든 규칙. 2026-11-30 3번 재배사 C03~C10 통신 끊김 때 C03·C04·C05 에 팽이 입상.)
+    반환 DataFrame[방, 입상일, 경과일, 병수, 마지막기록, 끊긴날수, 내용]"""
+    cols = ["방", "입상일", "경과일", "병수", "마지막기록", "끊긴날수", "내용"]
+    env = env_daily() if env is None else env
+    if env is None or env.empty:
+        return pd.DataFrame(columns=cols)
+    now = pd.Timestamp(today).normalize() if today is not None else pd.Timestamp.today().normalize()
+    latest = min(pd.Timestamp(env["date"].max()).normalize(), now)
+    T = paengi_in_ss_rooms(env=env, today=now)
+    if T is None or T.empty:
+        return pd.DataFrame(columns=cols)
+    T = T[T["다음입상"].isna() & (T["입상일"] <= now) & (T["경과일"] <= int(C.RULES.get("stocked_active_days", 45)))]
+    last = env.groupby("room")["date"].max()
+    rows = []
+    for _, r in T.iterrows():
+        lr = last.get(r["방"])
+        lr = pd.Timestamp(lr).normalize() if lr is not None and pd.notna(lr) else None
+        if lr is not None and lr >= latest:
+            continue
+        gap = int((latest - lr).days) if lr is not None else None
+        since = f"유니팜 기록은 {lr:%m/%d}까지" if lr is not None else "유니팜 기록이 한 번도 없음"
+        rows.append({"방": r["방"], "입상일": r["입상일"], "경과일": r["경과일"], "병수": r["병수"], "마지막기록": lr, "끊긴날수": gap,
+                     "내용": f"{r['입상일']:%m/%d} 입상" + (f" {r['병수']:,.0f}병" if pd.notna(r["병수"]) else "") + f" · {since}"})
+    return pd.DataFrame(rows, columns=cols).sort_values("방").reset_index(drop=True) if rows else pd.DataFrame(columns=cols)
 
 
 def _fix_load_rates(L):

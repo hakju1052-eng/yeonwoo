@@ -216,6 +216,17 @@ def compose(ref_date=None, cfg=None):
         lines.append(f"■ 센서 이상: 새로 생긴 건 없음 (계속 {len(cont)}개 방: " + ", ".join(cont[:5]) + (" 외)" if len(cont) > 5 else ")"))
     else:
         lines.append("■ 센서: 이상 없음")
+    # 3-1) 입상한 방인데 유니팜 자료 없음 (v1.46.0) — 새송이 재배사로 옮긴 팽이 방은 쉬던 방이라 위 '기록 끊김'(최근 가동률)으로는 안 잡힌다
+    try:
+        ND = A.stocked_no_data(today)
+    except Exception:
+        ND = pd.DataFrame()
+    if len(ND):
+        lines.append(f"■ 유니팜 자료 없음 — 입상한 방 {len(ND)}개 (제어반·통신 확인)")
+        for _, r in ND.head(6).iterrows():
+            lines.append(f"- {r['방']}: {r['내용']}")
+        if len(ND) > 6:
+            lines.append(f"- 외 {len(ND) - 6}개 방")
     # 4) 오늘 날씨
     fc = forecast_today(today)
     if fc:
