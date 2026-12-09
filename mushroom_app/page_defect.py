@@ -169,7 +169,7 @@ def render(ver=None):
     if st.session_state.get("df_month") not in months:
         st.session_state["df_month"] = months[0]
     c1, c2, c3, c4 = st.columns([2.2, .6, 1.6, .6])
-    kind = c1.radio("보기", KINDS, horizontal=True, key="df_kind")
+    kind = c1.radio("보기", KINDS, index=KINDS.index("둘 다"), horizontal=True, key="df_kind")      # 처음에는 둘 다 (2026-12-09)
     c2.write(""); c2.button("◀ 이전 달", key="df_prev", on_click=_step, args=("df_month", months, +1), disabled=st.session_state["df_month"] == months[-1])
     month = c3.selectbox("달", months, key="df_month", format_func=lambda m: f"{m[:4]}년 {int(m[5:])}월")
     c4.write(""); c4.button("다음 달 ▶", key="df_next", on_click=_step, args=("df_month", months, -1), disabled=month == months[0])
