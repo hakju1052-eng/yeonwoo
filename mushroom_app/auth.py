@@ -5,7 +5,8 @@
 처럼 직접 실행한다(입력한 비밀번호는 화면에 찍히지 않고 파일에도 원문으로 남지 않는다).
 
 - 아이디 = 한글 이름 그대로 (예: 정규철). 이름이 겹치면 뒤에 숫자를 붙인다 (김철수2).
-- 비밀번호 = 숫자만, PIN_MIN 자리 이상. 너무 뻔한 숫자(1111·123456 등)는 막는다.
+- 비밀번호 = 영문·숫자·특수문자, PW_MIN 자 이상 (v1.48.0). 숫자만 써도 되고(PIN_MIN 자리 이상), 너무 뻔한 것(1111·123456·abcdefgh 등)은 막는다.
+  규칙은 새로 정할 때(계정 추가·비밀번호 바꾸기)만 본다 — 로그인은 저장된 해시와 견줄 뿐이라, 예전에 만든 숫자 비밀번호는 그대로 쓴다.
 
 등급(role)
   최고관리자 : 모든 페이지 + 계정 관리(계정 만들기·비밀번호·등급·접속 기록)·자산 분석·태양광 — v1.44.0 신설
@@ -70,6 +71,39 @@ def check_pin(pw):
     if len(set(pw)) < 3:
         return "서로 다른 숫자를 3가지 이상 쓰세요 (11112222·12121212 같은 건 안 됩니다)."
     return None
+
+
+PW_MIN = 8            # 영문·숫자·특수문자 비밀번호 최소 길이 (v1.48.0)
+_PW_OK = re.compile(r"[\x21-\x7e]+")      # 자판의 영문·숫자·특수문자(빈칸·한글 제외)
+_PW_COMMON = {"password", "passw0rd", "password1", "password!", "qwertyui", "qwerty123", "asdfghjk", "zxcvbnm,", "1q2w3e4r", "1q2w3e4r!", "q1w2e3r4",
+              "abcd1234", "abc12345", "a1234567", "iloveyou", "admin123", "admin1234", "welcome1", "letmein1"}
+
+
+def check_password(pw):
+    """새 비밀번호 검사 (v1.48.0). 영문·숫자·특수문자를 쓸 수 있다. 숫자만이면 예전 숫자 규칙(check_pin) 그대로.
+    문제가 없으면 None, 있으면 사유 문자열. 대소문자는 구분한다."""
+    pw = pw or ""
+    if not pw:
+        return "비밀번호를 넣으세요."
+    if re.fullmatch(r"\d+", pw):
+        return check_pin(pw)
+    if not _PW_OK.fullmatch(pw):
+        return "영문·숫자·특수문자만 쓸 수 있습니다 (한글·빈칸은 안 됩니다 — 한/영 키를 확인하세요)."
+    if len(pw) < PW_MIN:
+        return f"{PW_MIN}자 이상이어야 합니다."
+    if len(set(pw.lower())) < 3:
+        return "서로 다른 글자를 3가지 이상 쓰세요."
+    if len(pw) % 2 == 0 and pw[: len(pw) // 2] == pw[len(pw) // 2:]:
+        return "앞뒤가 같은 글자의 반복은 쓸 수 없습니다."
+    o = [ord(c) for c in pw.lower()]
+    if all(b - a == 1 for a, b in zip(o, o[1:])) or all(a - b == 1 for a, b in zip(o, o[1:])):
+        return "abcdefgh 처럼 이어지는 글자는 쓸 수 없습니다."
+    if pw.lower() in _PW_COMMON:
+        return "너무 흔한 비밀번호입니다. 다른 것으로 정하세요."
+    return None
+
+
+PW_HINT = f"영문·숫자·특수문자 {PW_MIN}자 이상 (숫자만도 가능)"
 
 
 def _lock_left(uid):
@@ -369,7 +403,7 @@ def gate():
         st.markdown(f"### {C.APP_NAME}")
         with st.form("login"):
             uid = st.text_input("이름", placeholder="예: 홍길동")
-            pw = st.text_input("비밀번호", type="password", placeholder="숫자")
+            pw = st.text_input("비밀번호", type="password")
             keep = st.checkbox("이 기기에서 로그인 유지", value=True,
                                help=f"{SESSION_DAYS}일 동안 이 브라우저에서는 바로 들어옵니다. 여러 사람이 쓰는 PC라면 끄세요.")
             go = st.form_submit_button("로그인", type="primary", use_container_width=True)
@@ -391,7 +425,7 @@ def gate():
             else:
                 log_access({"id": norm(uid) or "(빈칸)", "role": "-"}, "로그인 실패")
                 st.error("이름이나 비밀번호가 맞지 않습니다.")
-        st.caption("이름은 한글 그대로, 비밀번호는 숫자입니다. 계정은 관리자에게 문의하세요.")
+        st.caption("이름은 한글 그대로 넣습니다. 비밀번호의 영문은 대소문자를 구분합니다. 계정·비밀번호는 관리자에게 문의하세요.")
     st.stop()
 
 
@@ -413,8 +447,8 @@ def sidebar_box():
 
 # ───────────────────────── 명령줄 ─────────────────────────
 def _ask_pw():
-    a = getpass.getpass(f"새 비밀번호(숫자 {PIN_MIN}자리 이상, 화면에 안 보임): ")
-    bad = check_pin(a)
+    a = getpass.getpass(f"새 비밀번호({PW_HINT}, 화면에 안 보임): ")
+    bad = check_password(a)
     if bad:
         print("  " + bad); return None
     if a != getpass.getpass("한 번 더: "):

@@ -2706,12 +2706,12 @@ def page_users(ver, me):
             nid = c1.text_input("이름", placeholder="한글 그대로 (동명이인은 김철수2)")
             nrole = c2.selectbox("등급", auth.ROLES, index=auth.ROLES.index(auth.STAFF))
             c3, c4 = st.columns(2)
-            p1 = c3.text_input("비밀번호", type="password", placeholder=f"숫자 {auth.PIN_MIN}자리 이상")
+            p1 = c3.text_input("비밀번호", type="password", placeholder=auth.PW_HINT)
             p2 = c4.text_input("한 번 더", type="password")
             ok = st.form_submit_button("만들기", type="primary")
         if ok:
             nid = auth.norm(nid)
-            bad = auth.check_pin(p1)
+            bad = auth.check_password(p1)
             if not nid:
                 st.error("이름을 넣으세요.")
             elif nid in users:
@@ -2733,11 +2733,11 @@ def page_users(ver, me):
             cur = users[who].get("role", "직원")
             with st.form("u_pw", clear_on_submit=True):
                 c1, c2 = st.columns(2)
-                q1 = c1.text_input("새 비밀번호", type="password", placeholder=f"숫자 {auth.PIN_MIN}자리 이상")
+                q1 = c1.text_input("새 비밀번호", type="password", placeholder=auth.PW_HINT)
                 q2 = c2.text_input("한 번 더", type="password")
                 go = st.form_submit_button("비밀번호 바꾸기")
             if go:
-                bad = auth.check_pin(q1)
+                bad = auth.check_password(q1)
                 if bad:
                     st.error(bad)
                 elif q1 != q2:
