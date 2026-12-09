@@ -6,7 +6,7 @@
 
 - 아이디 = 한글 이름 그대로 (예: 정규철). 이름이 겹치면 뒤에 숫자를 붙인다 (김철수2).
 - 비밀번호 = 영문·숫자·특수문자, PW_MIN 자 이상 (v1.48.0). 숫자만 써도 되고(PIN_MIN 자리 이상), 너무 뻔한 것(1111·123456·abcdefgh 등)은 막는다.
-  규칙은 새로 정할 때(계정 추가·비밀번호 바꾸기)만 본다 — 로그인은 저장된 해시와 견줄 뿐이라, 예전에 만든 숫자 비밀번호는 그대로 쓴다.
+  본인은 사이드바 '내 비밀번호 바꾸기'에서 직접 바꿀 수 있다(지금 비밀번호 확인, v1.49.0). 규칙은 새로 정할 때(계정 추가·비밀번호 바꾸기)만 본다 — 로그인은 저장된 해시와 견줄 뿐이라, 예전에 만든 숫자 비밀번호는 그대로 쓴다.
 
 등급(role)
   최고관리자 : 모든 페이지 + 계정 관리(계정 만들기·비밀번호·등급·접속 기록)·자산 분석·태양광 — v1.44.0 신설
@@ -429,6 +429,62 @@ def gate():
     st.stop()
 
 
+def change_own_password(uid, cur, new1, new2):
+    """본인이 비밀번호를 바꾼다 (v1.49.0). 지금 비밀번호가 맞아야 하고(틀리면 로그인과 같은 잠금 규칙), 새 비밀번호는 check_password 규칙.
+    성공하면 None, 아니면 사유 문자열. 로그인 유지(다른 기기 포함)를 끊는 일은 부르는 쪽에서 한다."""
+    uid = norm(uid)
+    if uid not in load():
+        return "계정을 찾을 수 없습니다."
+    r = verify(uid, cur or "")
+    if isinstance(r, tuple) and r[0] == "locked":
+        return f"비밀번호를 여러 번 틀려 잠겼습니다. {r[1] // 60 + 1}분 뒤에 다시 해 주세요."
+    if not r:
+        return "지금 비밀번호가 맞지 않습니다."
+    bad = check_password(new1)
+    if bad:
+        return "새 비밀번호: " + bad
+    if new1 != new2:
+        return "새 비밀번호 두 번 입력이 다릅니다."
+    if new1 == cur:
+        return "지금 비밀번호와 같습니다. 다른 것으로 정하세요."
+    set_password(uid, new1)
+    return None
+
+
+def _my_password_box(st, u):
+    """사이드바의 '내 비밀번호 바꾸기' (v1.49.0) — 누구나 자기 것만."""
+    if u.get("id") not in load():                   # 계정 없이 여는 상태(무인증)에서는 바꿀 것이 없다
+        return
+    tok = None
+    with st.expander("내 비밀번호 바꾸기"):
+        try:
+            if st.context.headers.get("x-forwarded-proto", "") != "https" and "localhost" not in str(st.context.headers.get("host", "")):
+                st.caption("⚠ 사내망 주소(http)에서는 입력한 비밀번호가 암호화되지 않은 채 오갑니다. 밖에서 쓰는 https 주소에서 바꾸면 더 안전합니다.")
+        except Exception:
+            pass
+        with st.form("my_pw", clear_on_submit=True):
+            cur = st.text_input("지금 비밀번호", type="password")
+            n1 = st.text_input("새 비밀번호", type="password", help=PW_HINT + ". 영문은 대소문자를 구분합니다.")
+            n2 = st.text_input("새 비밀번호 한 번 더", type="password")
+            go = st.form_submit_button("바꾸기", use_container_width=True)
+        if go:
+            err = change_own_password(u["id"], cur, n1, n2)
+            if err:
+                st.error(err)
+            else:
+                kept = bool(st.session_state.get("_sid"))
+                sessions_drop_user(u["id"])          # 다른 기기의 로그인 유지는 모두 끊는다
+                if kept:                              # 이 기기는 그대로 쓰도록 새 표식을 준다
+                    tok = session_new(u["id"])
+                    st.session_state["_sid"] = tok
+                log_change(u["id"], "본인 비밀번호 변경")
+                log_access(u, "비밀번호 변경", "본인")
+                st.success("비밀번호를 바꿨습니다. 다른 기기에서는 새 비밀번호로 다시 로그인해야 합니다.")
+        st.caption(PW_HINT)
+    if tok:                                         # 쿠키는 펼침 상자 밖에서 심는다(접혀 있어도 확실히 실행되게)
+        _cookie_set(COOKIE, tok, SESSION_DAYS)
+
+
 def sidebar_box():
     """사이드바 아래쪽에 누구로 들어왔는지 + 로그아웃."""
     import streamlit as st
@@ -436,6 +492,7 @@ def sidebar_box():
     if not u:
         return
     st.caption(f"{u['name']} ({u['role']})")
+    _my_password_box(st, u)
     if st.button("로그아웃", use_container_width=True):
         log_access(u, "로그아웃")
         session_drop(st.session_state.pop("_sid", None))
