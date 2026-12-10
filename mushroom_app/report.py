@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""월간 보고서 자동 생성: PDF(인쇄용, matplotlib) + 엑셀(표).
-build_monthly(month, data) → {"pdf": bytes, "xlsx": bytes, "title": str}
+"""월간·주간 보고서 자동 생성: PDF(인쇄용, matplotlib) + 엑셀(표).
+build_monthly(month, data, edition) → {"pdf": bytes, "xlsx": bytes, "title": str, "png1": bytes, "diag": 진단 결과}
+월간은 v1.51.0 부터 진단형(report_diag.py 가 판정·원인·과제를 뽑고 report_pro.py 가 그림) — 이 파일의 _build_monthly_legacy 는 실패 때 쓰는 예전 양식.
 data 는 app.py 가 캐시에서 모아 넘긴다: pm, sm, cm, cost, K(팽이 배치), B(새송이 배치), an(이상 항목), env, tank
 """
 import io, os, sys, datetime as dt
@@ -85,7 +86,35 @@ def _bar_trend(ax, df, xcol, ycol, title, color=BLUE, hl=None, fmt="{:,.0f}", yl
         ax.spines[s].set_visible(False)
 
 
-def build_monthly(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None, stock=None):
+def build_monthly(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None, stock=None, edition="회의용", extra=None):
+    """월간 보고서 — 진단형(v1.51.0, report_pro.py). edition: '회의용'(생산·품질·설비, 돈 자료 제외 — 기본) | '경영용'(단가·매출·원가·재고까지, 관리자만).
+    진단형을 만들다 오류가 나면 예전 8쪽 양식으로 대신 만들고 out['warn'] 에 이유를 남긴다(회의용이면 원가·재고 쪽은 뺀다)."""
+    money = edition == "경영용"
+    try:
+        from . import report_pro
+        return report_pro.build(month, pm, sm, cm, cost if money else None, K, B, an, env, tank, cycles=cycles, tanks=tanks, stock=stock if money else None, edition=edition, extra=extra)
+    except Exception as e:
+        out = _build_monthly_legacy(month, pm, sm, cm, cost if money else None, K, B, an, env, tank, cycles=cycles, tanks=tanks, stock=stock if money else None)
+        out["warn"] = f"진단형 보고서를 만들지 못해 예전 양식으로 만들었습니다: {e!r}"[:300]
+        out["edition"] = edition
+        return out
+
+
+def month_anomalies(env, month, today=None):
+    """그 달의 이상 항목(월말 기준 31일, 진행 중인 달은 오늘 기준)과 전월 것 — 로그 중단처럼 기준일에 따라 달라지는 항목 때문에 달마다 따로 계산한다."""
+    from . import analysis as A
+    today = pd.Timestamp(today or pd.Timestamp.today()).normalize()
+    me = min(pd.Timestamp(month + "-01") + pd.offsets.MonthEnd(0), today)
+    an = A.anomalies(env, days=31, ref_date=me)
+    try:
+        anp = A.anomalies(env, days=31, ref_date=pd.Timestamp(_prev(month) + "-01") + pd.offsets.MonthEnd(0))
+    except Exception:
+        anp = None
+    return an, anp
+
+
+def _build_monthly_legacy(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None, stock=None):
+    """예전 8쪽 양식(v1.50.0 까지). 진단형이 실패했을 때만 쓴다."""
     _font()
     prev, py = _prev(month), _prev(month, 12)
     title = f"{C.APP_NAME} 월간 보고서 — {month[:4]}년 {int(month[5:])}월"
@@ -462,9 +491,12 @@ def _gather():
     return dict(env=env, K=K, B=B, pm=pm, sm=sm, cm=cm, cost=cost, an=an, cycles=cycles, tanks=tanks, stock=stock, tank=A.tank_rank())
 
 
-def make_monthly(month, g=None):
+def make_monthly(month, g=None, edition="회의용"):
     g = g or _gather()
-    return build_monthly(month, g["pm"], g["sm"], g["cm"], g["cost"], g["K"], g["B"], g["an"], g["env"], g["tank"], cycles=g["cycles"], tanks=g["tanks"], stock=g["stock"])
+    from . import report_diag
+    an, anp = month_anomalies(g["env"], month)
+    extra = report_diag.gather_extra(money=(edition == "경영용")); extra["an_prev"] = anp
+    return build_monthly(month, g["pm"], g["sm"], g["cm"], g["cost"], g["K"], g["B"], an, g["env"], g["tank"], cycles=g["cycles"], tanks=g["tanks"], stock=g["stock"], edition=edition, extra=extra)
 
 
 def make_weekly(week_end, g=None):
@@ -484,14 +516,16 @@ def save(out, stem):
 
 
 def main(argv=None):
-    """python -m mushroom_app.report auto | monthly YYYY-MM | weekly YYYY-MM-DD(일요일)"""
+    """python -m mushroom_app.report auto | monthly YYYY-MM [경영용] | weekly YYYY-MM-DD(일요일)
+    auto 와 monthly 는 회의용(돈 자료 제외)을 만든다 — 리포트 폴더는 자료실에서 직원도 보기 때문. 경영용은 'monthly YYYY-MM 경영용' 또는 앱 보고서 메뉴(관리자)에서."""
     argv = sys.argv[1:] if argv is None else argv
     today = pd.Timestamp.today().normalize()
     cmd = argv[0] if argv else "auto"
     made = []
     if cmd == "monthly":
         m = argv[1] if len(argv) > 1 else _prev(today.strftime("%Y-%m"))
-        made += save(make_monthly(m), f"월간보고서_{m}")
+        ed = "경영용" if len(argv) > 2 and argv[2] == "경영용" else "회의용"
+        made += save(make_monthly(m, edition=ed), f"월간보고서_{m}" + ("_경영용" if ed == "경영용" else ""))
     elif cmd == "weekly":
         we = pd.Timestamp(argv[1]) if len(argv) > 1 else today - pd.Timedelta(days=today.weekday() + 1)
         made += save(make_weekly(we), f"주간보고서_{(we - pd.Timedelta(days=6)):%Y-%m-%d}_{we:%m-%d}")

@@ -1409,10 +1409,12 @@ def page_stock(ver):
         st.caption("최근 달은 미정산분이 대부분입니다. 오래된 달에 남아 있으면 정산 누락 가능성.")
 
 # ───────────────────────── 페이지: 보고서 ─────────────────────────
-def page_report(ver):
+def page_report(ver, me=None):
     st.title("보고서")
-    st.caption("월간(8쪽: 요약·원가·배양실·수확 배치·이상 감시·살균·종균·재고)과 주간(2쪽: 생산·불량·살균·이상 요약) PDF·엑셀. "
-               "매주 월요일 아침과 매월 1일 아침 갱신 때 자동으로도 만들어져 `분석결과\\01_리포트` 에 저장됩니다.")
+    st.caption("월간은 진단형(13쪽 안팎): 종합 판정 → 다음 달 과제 → 팽이 생산·수율 → 균긁기·권지 원인 분석 → 새송이·전환 → 배양실·종균 → 살균 → 이상 감시 → 수리 → 부록·판정 기준. "
+               "주간은 2쪽 요약. PDF·엑셀로 내려받습니다. 매주 월요일 아침과 매월 1일 아침 갱신 때 자동으로도 만들어져 `분석결과\\01_리포트` 에 저장됩니다(월간은 회의용).")
+    admin = auth.is_admin(me) if me is not None else False
+    edition = "회의용"
     pm, sm, cm = load_monthly(ver)
     kind = st.radio("종류", ["월간", "주간"], horizontal=True, key="rp_kind")
     c1, c2 = st.columns([1, 3])
@@ -1422,7 +1424,11 @@ def page_report(ver):
             st.info("월별 자료가 없습니다."); return
         cur = pd.Timestamp.today().strftime("%Y-%m")
         key = c1.selectbox("대상 월", months, index=1 if (months[0] == cur and len(months) > 1) else 0)
-        stem = f"월간보고서_{key}"
+        if admin:
+            edition = c1.radio("용도", ["회의용", "경영용"], key="rp_ed",
+                               format_func=lambda e: {"회의용": "회의용 — 생산·품질·설비 (돈 자료 제외)", "경영용": "경영용 🔒 — 단가·매출·원가·재고까지"}[e],
+                               help="회의용은 부서장 회의에 그대로 돌려도 되는 내용입니다. 경영용은 뒤에 수익성 3쪽이 붙고 관리자에게만 보입니다.")
+        stem = f"월간보고서_{key}" + ("_경영용" if edition == "경영용" else "")
     else:
         today = pd.Timestamp.today().normalize()
         last_sun = today - pd.Timedelta(days=today.weekday() + 1)
@@ -1431,20 +1437,25 @@ def page_report(ver):
         stem = f"주간보고서_{(key - pd.Timedelta(days=6)):%Y-%m-%d}_{key:%m-%d}"
     c2.write("")
     if c2.button("보고서 만들기", type="primary"):
-        with st.spinner("보고서 생성 중… (10~20초)"):
+        with st.spinner("보고서 생성 중… (30초~1분)"):
             try:
-                env = load_env(ver); K, _ = load_paengi(ver); B, _ = load_ss(ver); cost, _ = load_cost(ver)
+                env = load_env(ver); K, _ = load_paengi(ver); B, _ = load_ss(ver)
                 CY = load_retort_cycles(ver)
                 if kind == "월간":
-                    m_end = pd.Timestamp(key) + pd.offsets.MonthEnd(0)
-                    an = A.anomalies(env, days=31, ref_date=m_end)
-                    stock = {}
-                    for crop in ("팽이", "새송이"):
-                        try:
-                            stock[crop] = A.stock_recon(crop)[0]
-                        except Exception:
-                            pass
-                    out = RP.build_monthly(key, pm, sm, cm, cost, K, B, an, env, A.tank_rank(), cycles=CY, tanks=load_tanks(ver), stock=stock)
+                    from mushroom_app import report_diag as RD
+                    money = edition == "경영용" and admin
+                    an, anp = RP.month_anomalies(env, key)
+                    cost, stock = None, {}
+                    if money:                                   # 원가·재고는 관리자가 경영용을 고를 때만 읽는다
+                        cost, _ = load_cost(ver)
+                        for crop in ("팽이", "새송이"):
+                            try:
+                                stock[crop] = A.stock_recon(crop)[0]
+                            except Exception:
+                                pass
+                    extra = RD.gather_extra(money=money); extra["an_prev"] = anp
+                    out = RP.build_monthly(key, pm, sm, cm, cost, K, B, an, env, A.tank_rank(), cycles=CY, tanks=load_tanks(ver), stock=stock,
+                                           edition="경영용" if money else "회의용", extra=extra)
                 else:
                     an = A.anomalies(env, days=8, ref_date=key)
                     out = RP.build_weekly(key, pm, K, B, an, env, CY)
@@ -1453,11 +1464,20 @@ def page_report(ver):
                 st.error(f"생성 실패: {e}")
     if st.session_state.get("report") and st.session_state["report"][0] == stem:
         out = st.session_state["report"][1]
+        if out.get("warn"):
+            st.warning(out["warn"])
         d1, d2, d3 = st.columns(3)
         d1.download_button("📄 PDF 내려받기 (인쇄용)", out["pdf"], file_name=f"{stem}.pdf", mime="application/pdf", **_FULL)
         d2.download_button("📊 엑셀 내려받기 (표)", out["xlsx"], file_name=f"{stem}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", **_FULL)
-        if d3.button("📁 리포트 폴더에 저장", **_FULL):
+        if out.get("edition") == "경영용":
+            d3.caption("경영용은 리포트 폴더에 저장하지 않습니다(자료실에서 직원도 보는 폴더). 내려받아 쓰세요.")
+        elif d3.button("📁 리포트 폴더에 저장", **_FULL):
             paths = RP.save(out, stem); st.success("저장: " + paths[0])
+        Dg = out.get("diag")
+        if Dg:
+            st.markdown(f"**종합 판정** — {Dg['headline']}")
+            if Dg["act"]:
+                st.markdown("**다음 달 과제 (위에서 5개)**\n\n" + "\n".join(f"{i + 1}. {a['과제']} — {a['담당']} · {a['기한']}" for i, a in enumerate(Dg["act"][:5])))
         st.image(out["png1"], caption="1쪽 미리보기 (나머지는 PDF에서)", **_FULL)
     saved = sorted(glob.glob(os.path.join(RP.OUT_DIR, "*보고서*.pdf")), key=os.path.getmtime, reverse=True)[:10]
     if saved:
@@ -3136,7 +3156,7 @@ def main():
         from mushroom_app import page_worklog as PW
         PW.render(v)
     elif page == "보고서":
-        page_report(v)
+        page_report(v, me)
     elif page == "자료실":
         page_docs(v)
     elif page == "조직도":
