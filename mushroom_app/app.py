@@ -2515,9 +2515,10 @@ def _doc_files(d, depth):
     return sorted(set(out), key=os.path.getmtime, reverse=True)
 
 
-def page_docs(ver):
+def page_docs(ver, me=None):
     st.title("자료실")
-    st.caption("월말·월 마감 보고 PPT, 포장실 결산, 자동 생성 보고서, 직접 올린 파일을 한곳에서 봅니다. 같은 사내망 어느 PC에서든 내려받을 수 있습니다.")
+    st.caption("월말·월 마감 보고 PPT, 포장실 결산, 자동 생성 보고서, 직접 올린 파일을 한곳에서 봅니다. 같은 사내망 어느 PC에서든 내려받을 수 있습니다. "
+               "맨 앞 '마감 대조' 탭은 마감보고 숫자를 앱 집계와 견준 것입니다.")
     up_dir = _doc_dir(C.DOC_SOURCES["앱에서 올린 자료"])
     with st.expander("파일 올리기 (PPT·PDF·엑셀·영상)"):
         ups = st.file_uploader("파일 선택", accept_multiple_files=True, key="doc_up")
@@ -2527,8 +2528,14 @@ def page_docs(ver):
                 with open(os.path.join(up_dir, u.name), "wb") as fh:
                     fh.write(u.getbuffer())
             st.success(f"{len(ups)}개 저장: {up_dir}"); st.rerun()
-    tabs = st.tabs(list(C.DOC_SOURCES))
-    for tab, (label, paths) in zip(tabs, C.DOC_SOURCES.items()):
+    tabs = st.tabs(["🔎 마감 대조"] + list(C.DOC_SOURCES))
+    with tabs[0]:                                        # 월 마감보고 ↔ 앱 집계 (v1.52.0)
+        try:
+            from mushroom_app import page_close as PCL
+            PCL.render(me)
+        except Exception as e:
+            st.error(f"마감 대조 화면을 만들지 못했습니다: {type(e).__name__}: {e}")
+    for tab, (label, paths) in zip(tabs[1:], C.DOC_SOURCES.items()):
         with tab:
             d = _doc_dir(paths)
             files = _doc_files(d, C.DOC_DEPTH)
@@ -3158,7 +3165,7 @@ def main():
     elif page == "보고서":
         page_report(v, me)
     elif page == "자료실":
-        page_docs(v)
+        page_docs(v, me)
     elif page == "조직도":
         from mushroom_app import page_org as PO        # 조직도 (v1.38.0, 모든 계정)
         PO.render(me)
