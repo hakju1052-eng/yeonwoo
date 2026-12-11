@@ -841,3 +841,149 @@ def cost_compare(year, month):
             rows.append({"작물": "공통", "항목": "LPG 금액 (원)", "월말 보고": K["lpg_won"], "앱": bw if bw else None, "차이": (bw - K["lpg_won"]) if bw else None,
                          "메모": "" if bw else "가스 사용량 엑셀에 이 달 단가가 없음"})
     return pd.DataFrame(rows), path
+
+
+# ───────────────────────── 팽이 포장실 종합보고 (그림 PPT — Claude 가 읽어 넣은 값) ─────────────────────────
+# 포장실 종합보고는 표가 전부 그림(엑셀 화면)이라 앱이 읽지 못한다. 팩스·주간회의록처럼 판독 때 Claude 가 읽어
+# app_cache\close\pack.json 에 넣고(close_direct.py), 앱은 그 값과 포장실 일지 집계를 견준다. (v1.53.0)
+PACK_JSON = os.path.join(CLOSE_DIR, "pack.json")
+PACK_CATS = ("시장", "내수직거래", "온라인판매", "수출", "기타")
+
+
+def pack_load():
+    try:
+        return json.load(open(PACK_JSON, encoding="utf-8")).get("items", {})
+    except Exception:
+        return {}
+
+
+def pack_files():
+    """{(연,월): 경로} — 자료실 '팽이 월간 종합보고' 폴더의 월별 종합보고(결산·복사본 제외), 같은 달은 나중에 고친 것."""
+    out = {}
+    for label, paths in C.DOC_SOURCES.items():
+        if "팽이 월간" not in label:
+            continue
+        d = _first_dir(paths)
+        if not d:
+            continue
+        for f in _ppts(d, 0):
+            m = re.search(r"(20\d{2})년\s*(\d{1,2})월\s*팽이포장실\s*종합보고", os.path.basename(f))
+            if m:
+                k = (int(m.group(1)), int(m.group(2)))
+                if k not in out or os.path.getmtime(f) > os.path.getmtime(out[k]):
+                    out[k] = f
+    return out
+
+
+def _cat(cust, gubun):
+    if cust == "시장":
+        return "시장"
+    if gubun == "수출":
+        return "수출"
+    if cust == "온라인판매":
+        return "온라인판매"
+    if cust == "기타":
+        return "기타"
+    return "내수직거래"
+
+
+def pack_system(year, month):
+    """포장실 일지(생산 상세일지·일일작업일지)에서 앱이 집계한 그 달 값 — pack.json 과 같은 모양."""
+    from mushroom_app import etl_logs
+    ym = f"{year}-{month:02d}"
+    out = {"prod": {}, "ship": {"구분톤": {}}, "sales": {"구분": {}}, "market": {}}
+    H, D, L = etl_logs.load("paengi_harvest"), etl_logs.load("paengi_daily"), etl_logs.load("ledger")
+    if not H.empty:
+        h = H[H["date"].dt.strftime("%Y-%m") == ym]
+        if len(h):
+            out["prod"]["수확병수"] = float(h["bottles"].sum())
+            out["prod"]["생산박스"] = float(h["boxes"].sum())
+    if not D.empty:
+        d = D[D["date"].dt.strftime("%Y-%m") == ym]
+        if len(d):
+            kg = float(d["total_kg"].sum())
+            out["prod"]["생산kg"] = kg
+            out["prod"]["근무일"] = float((d["total_kg"].fillna(0) > 0).sum())
+            if out["prod"].get("수확병수"):
+                out["prod"]["병당g"] = 1000 * kg / out["prod"]["수확병수"]
+    if not L.empty and "type" in L:
+        O = L[(L["crop"] == "팽이") & (L["month"] == ym) & (L["type"] == "출고")].copy()
+        if len(O):
+            for c in ("kg", "amt", "box"):
+                O[c] = pd.to_numeric(O[c], errors="coerce").fillna(0)
+            O["_cat"] = [_cat(a, b) for a, b in zip(O["cust"], O["gubun"])]
+            g = O.groupby("_cat")[["kg", "amt", "box"]].sum()
+            out["ship"]["합계톤"] = float(O["kg"].sum()) / 1000
+            out["ship"]["합계박스"] = float(O["kg"].sum()) / 5.1
+            out["sales"]["총매출"] = float(O["amt"].sum())
+            out["sales"]["월평균단가"] = 5.1 * float(O["amt"].sum()) / float(O["kg"].sum()) if O["kg"].sum() else None
+            for c in PACK_CATS:
+                if c in g.index:
+                    out["ship"]["구분톤"][c] = float(g.at[c, "kg"]) / 1000
+                    out["sales"]["구분"][c] = float(g.at[c, "amt"])
+            M = O[O["cust"] == "시장"].groupby("sub")[["amt", "box"]].sum()
+            for k, r in M.iterrows():
+                out["market"][str(k)] = [float(r["amt"]), float(r["box"])]
+            if len(M):
+                out["market"]["합계"] = [float(M["amt"].sum()), float(M["box"].sum())]
+    return out
+
+
+def _nd(v):
+    s = repr(float(v))
+    return len(s.split(".")[1]) if "." in s and not s.endswith(".0") else 0
+
+
+def compare_pack(year, month):
+    """포장실 종합보고(읽어 넣은 값) ↔ 앱. DataFrame[구분, 항목, 마감 보고, 앱, 차이, 판정, 메모, money] 와 pack.json 의 그 달 항목(없으면 None)."""
+    P = pack_load().get(f"{year}-{month:02d}")
+    if not P:
+        return pd.DataFrame(), None
+    S = pack_system(year, month)
+    rows = []
+
+    def add(group, name, a, b, money=False, nd=None, memo=""):
+        if a is None:
+            return
+        if b is not None and nd is not None:
+            b = round(b, nd)
+        d = (b - a) if b is not None else None
+        if b is None:
+            j = "자료 없음"
+        elif abs(d) < 10 ** (-(nd or 0)) / 2 + 1e-9:
+            j, d = "일치", 0.0
+        else:
+            j = "근소" if abs(d) <= max(abs(a) * 0.001, 1) else "차이"
+        rows.append({"구분": group, "항목": name, "마감 보고": a, "앱": b, "차이": d, "판정": j, "메모": memo if j != "일치" else "", "money": money, "_nd": nd or 0})
+    pr, sp = P.get("prod", {}), S["prod"]
+    add("생산", "수확 병 수 (병)", pr.get("수확병수"), sp.get("수확병수"), nd=0)
+    add("생산", "생산 중량 (kg)", pr.get("생산kg"), sp.get("생산kg"), nd=1)
+    if pr.get("생산kg") is None and pr.get("생산톤") is not None:
+        add("생산", "생산 중량 (톤)", pr.get("생산톤"), sp.get("생산kg") / 1000 if sp.get("생산kg") is not None else None, nd=_nd(pr["생산톤"]))
+    add("생산", "생산 박스 수 (박스)", pr.get("생산박스"), sp.get("생산박스"), nd=_nd(pr.get("생산박스", 0)))
+    add("생산", "평균 수확 버섯 (g/병)", pr.get("병당g"), sp.get("병당g"), nd=1, memo="앱의 다른 화면(월별 병당 중량)은 날짜별 값의 단순 평균이라 조금 다르게 나옵니다")
+    add("생산", "근무일 (일)", pr.get("근무일"), sp.get("근무일"), nd=0)
+    sh, ss = P.get("ship", {}), S["ship"]
+    add("출하", "출하 합계 (톤)", sh.get("합계톤"), ss.get("합계톤"), nd=_nd(sh.get("합계톤", 0)))
+    add("출하", "출하 합계 (박스, 5.1kg)", sh.get("합계박스"), ss.get("합계박스"), nd=_nd(sh.get("합계박스", 0)))
+    for c in PACK_CATS:
+        a = sh.get("구분톤", {}).get(c)
+        if a is not None:
+            add("출하", f"{c} (톤)", a, ss["구분톤"].get(c, 0.0), nd=_nd(a) if a else 2)
+    sa, sy = P.get("sales", {}), S["sales"]
+    add("매출", "총 매출 (원)", sa.get("총매출"), sy.get("총매출"), money=True, nd=0, memo="보고 뒤에 일지의 금액이 고쳐졌거나 보고 때 따로 넣은 값")
+    add("매출", "월평균 단가 (원/박스)", sa.get("월평균단가"), sy.get("월평균단가"), money=True, nd=1)
+    for c in PACK_CATS:
+        a = sa.get("구분", {}).get(c)
+        if a is not None:
+            add("매출", f"{c} (원)", a, sy["구분"].get(c, 0.0), money=True, nd=0, memo="보고 뒤에 일지의 금액이 고쳐졌거나 보고 때 따로 넣은 값")
+    mk, sm = P.get("market", {}), S["market"]
+    alias = {"대전중앙청과": "대전중앙", "대전농협(대전공판장)": "대전농협"}
+    for name, v in mk.items():
+        if not isinstance(v, (list, tuple)) or len(v) < 2:
+            continue
+        b = sm.get(name) or sm.get(alias.get(name, "")) or next((sm[k] for k in sm if k != "합계" and (k in name or name in k)), None)
+        label = "시장 합계" if name == "합계" else name
+        add("시장별", f"{label} 금액 (원)", v[0], b[0] if b else (0.0 if name != "합계" else None), money=True, nd=0)
+        add("시장별", f"{label} 수량 (박스)", v[1], b[1] if b else (0.0 if name != "합계" else None), money=True, nd=0)
+    return pd.DataFrame(rows), P

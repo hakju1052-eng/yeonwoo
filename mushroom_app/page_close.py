@@ -176,7 +176,47 @@ def render(me=None):
                 st.dataframe(T, hide_index=True, **_FULL)
     st.caption("권지 불량이 많은 방은 '균긁기일'과 '긁기불량률'을 같이 보면 균긁기 때 이미 오염이 있었는지 알 수 있습니다. 자세한 이력은 '균긁기·권지 이력' 메뉴에서 봅니다.")
 
-    # ⑦ 원가 (관리자)
+    # ⑦ 팽이 포장실 종합보고 (그림 PPT — 판독 때 읽어 넣은 값)
+    st.markdown(f"#### {m}월 팽이 포장실 종합보고 ↔ 앱")
+    try:
+        PD, PI = CC.compare_pack(y, m)
+    except Exception as e:
+        PD, PI = pd.DataFrame(), None
+        st.caption(f"포장실 종합보고 대조를 만들지 못했습니다: {type(e).__name__}: {e}")
+    if PI is None:
+        try:
+            pf = CC.pack_files().get((y, m))
+        except Exception:
+            pf = None
+        st.caption("이 달 포장실 종합보고는 아직 읽어 넣지 않았습니다. 표가 그림이라 앱이 직접 읽지 못해, 하루 두 번 판독 때 Claude 가 읽어 넣습니다."
+                   + (f" (폴더에 있는 파일: `{os.path.basename(pf)}`)" if pf else " (폴더에 이 달 파일이 없습니다.)"))
+    elif PD.empty:
+        st.caption("읽어 넣은 값은 있으나 견줄 항목이 없습니다.")
+    else:
+        src = f"읽은 파일: `{PI.get('file', '')}` · {str(PI.get('read_at', ''))[:16].replace('T', ' ')} 읽음"
+        if PI.get("src_month") and PI["src_month"] != f"{y}-{m:02d}":
+            src += f" · {int(PI['src_month'][5:])}월 보고서의 '전월 참조' 쪽에서 읽은 값"
+        st.caption("포장실 종합보고는 표가 그림(엑셀 화면)이라 판독 때 Claude 가 눈으로 읽어 넣은 값입니다. " + src)
+        if PI.get("check"):
+            st.warning("읽어 넣은 값 안에서 검산이 안 맞는 곳: " + "; ".join(PI["check"]))
+
+        def _pack_table(X):
+            T = X.copy()
+            for c in ("마감 보고", "앱"):
+                T[c] = [_n(v, nd) for v, nd in zip(T[c], T["_nd"])]
+            T["차이"] = [_sgn(v, nd) for v, nd in zip(T["차이"], T["_nd"])]
+            T["판정"] = T["판정"].map(lambda x: MARK.get(x, x))
+            st.dataframe(T[["구분", "항목", "마감 보고", "앱", "차이", "판정", "메모"]], hide_index=True, **_FULL, height=min(60 + 35 * len(T), 520))
+        A_ = PD[~PD["money"]]
+        st.write(f"**생산·출하** — {len(A_)}개 항목 중 일치 {int((A_['판정'] == '일치').sum())}개")
+        _pack_table(A_)
+        if admin:
+            B_ = PD[PD["money"]]
+            if len(B_):
+                st.write(f"🔒 **매출·시장별 (관리자만)** — {len(B_)}개 항목 중 일치 {int((B_['판정'] == '일치').sum())}개")
+                _pack_table(B_)
+
+    # ⑧ 원가 (관리자)
     if admin:
         st.markdown(f"#### 🔒 {m}월 병당 원가 — 재배 월말 보고 ↔ 앱 (관리자만)")
         try:

@@ -4,7 +4,7 @@ import os
 
 APP_NAME = "통합관리 시스템"          # 2026-10-08 스마트팜 분석 시스템 → 통합관리 시스템 (반가공 현황까지 함께 보므로)
 APP_AUTHOR = "phj"
-VERSION = "1.52.0"
+VERSION = "1.53.0"
 SUPER_ADMINS = ("박학주",)          # 최고관리자(계정 관리) — 최고관리자가 한 명도 없을 때 이 계정을 자동으로 올린다(auth.ensure_super, v1.44.0)
 # 최고관리자 전용 메뉴가 읽는 바깥 자료 (v1.44.0). HOME 은 아래에서 정해지므로 여기서는 직접 구한다.
 ASSET_APP_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "자산분석")                                   # '자산 분석' — 그 폴더의 asset_app.py 를 그대로 돌린다(page_asset)
