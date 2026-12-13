@@ -2,6 +2,8 @@
 """엑셀 작업일지 자동 읽기. 파일 수정시각이 바뀐 것만 다시 읽어 parquet 캐시에 합친다.
 - 팽이: 팽이일지/**/*팽이 생산 상세일지.xlsx (일별생산일지), *팽이 일일작업일지.xlsx (날짜 시트: 수확·병당중량·QC)
 - 새송이: 새송이일지/**/*새송이 일일작업일지.xlsx (날짜 시트: 작업이력·생산kg), *새송이 상세일지.xlsx (규격별 생산)
+- 제2농장 팽이(v1.54.0): 새송이일지/**/*팽이(연우) 생산 상세일지.xlsx · *팽이(연우) 일일작업일지.xlsx — 서식은 팽이(제1농장)와 같고
+  paengi2_daily · paengi2_harvest · paengi2_qc 로 따로 담는다. 입출고 원장(ledger)은 crop '팽이'·farm '제2농장'으로 함께 담는다.
 - 배양실: 배양소일지/**/*배양소관리.xlsx (접종·팽이균긁기·새송이균긁기·권지)
 - 수리 기록(v1.23.0): 권석현 폴더의 기계수리.xlsx · 가습기 수리내역.xlsx · 수리 완료 보고서.xls(수리비)
 """
@@ -13,7 +15,7 @@ from . import config as C
 
 warnings.filterwarnings("ignore", module="openpyxl")
 STATE = os.path.join(C.CACHE_DIR, "logs_state.json")
-DATASETS = ["paengi_daily", "paengi_harvest", "paengi_qc", "ss_daily", "ss_events", "ss_kgcat",
+DATASETS = ["paengi_daily", "paengi_harvest", "paengi_qc", "paengi2_daily", "paengi2_harvest", "paengi2_qc", "ss_daily", "ss_events", "ss_kgcat",
             "ss_room_pack", "ss_room_in", "ss_room_qc",
             "cult_inoc", "cult_scrape_paengi", "cult_scrape_ss", "cult_kwonji",
             "kwon_scrape_paengi", "kwon_kwonji", "kwon_loads",
@@ -36,10 +38,11 @@ def _ts(v):
 
 
 # ───────────────────────── 팽이 ─────────────────────────
-def parse_paengi_detail(path):
+def parse_paengi_detail(path, farm=None):
+    """farm = None: 제1농장(진성 포장실 일지). farm = '제2농장': 연우 1~4재배사 팽이 일지 — 같은 서식, 자료 이름만 paengi2_* (v1.54.0)."""
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     if "일별생산일지" not in wb.sheetnames:
-        return {"ledger": parse_ledger(wb, "팽이", path)}
+        return {"ledger": parse_ledger(wb, "팽이", path, farm=farm)}
     ws = wb["일별생산일지"]
     data = list(ws.iter_rows(values_only=True))
     cols = {}
@@ -61,10 +64,20 @@ def parse_paengi_detail(path):
         for k, j in cols.items():
             rec[k] = _num(r[j]) if j < len(r) else None
         rows.append(rec)
-    return {"paengi_daily": pd.DataFrame(rows), "ledger": parse_ledger(wb, "팽이", path)}
+    return {("paengi2_daily" if farm else "paengi_daily"): pd.DataFrame(rows), "ledger": parse_ledger(wb, "팽이", path, farm=farm)}
 
 
-def _qc_rows(ws_rows, date):
+def parse_paengi2_detail(path):
+    return parse_paengi_detail(path, farm=FARM2)
+
+
+def _room_txt(v):
+    """제2농장 QC 표의 방 칸 '2-1' → '2-1' (글자 그대로, 빈칸·머리글은 None)"""
+    t = str(v).strip() if v is not None else ""
+    return t if re.fullmatch(r"[1-4]\s*(?:동|-)\s*\d{1,2}\s*(?:번|호|실)?", t) else None
+
+
+def _qc_rows(ws_rows, date, text_room=False):
     out, qrow = [], None
     for i in range(59, min(len(ws_rows), 90)):
         v = ws_rows[i][0] if ws_rows[i] else None
@@ -78,6 +91,12 @@ def _qc_rows(ws_rows, date):
         for i in range(qrow + 3, min(qrow + 11, len(ws_rows))):
             r = ws_rows[i]
             room, day, sc = r[0], r[1], (r[24] if len(r) > 24 else None)
+            if text_room:                              # 제2농장: 방이 '2-1' 같은 글자
+                rt = _room_txt(room)
+                if rt and isinstance(sc, (int, float)):
+                    out.append({"date": date, "room": rt, "day_n": _num(day), "score": float(sc),
+                                "kind": "본수확", "note": str(r[25])[:60] if len(r) > 25 and r[25] else None, "fmt": "B"})
+                continue
             if isinstance(room, (int, float)) and isinstance(sc, (int, float)):
                 out.append({"date": date, "room": int(room), "day_n": _num(day), "score": float(sc),
                             "kind": "본수확", "note": str(r[25])[:60] if len(r) > 25 and r[25] else None, "fmt": "B"})
@@ -94,7 +113,7 @@ def _qc_rows(ws_rows, date):
     return out
 
 
-def parse_paengi_work(path):
+def parse_paengi_work(path, farm=None):
     wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
     H, Q = [], []
     for sn in wb.sheetnames:
@@ -114,8 +133,14 @@ def parse_paengi_work(path):
                   # 수확 병수(B64)·베이비 병수(D64)·그날 작업 박스(L63)·누적 박스(L64) — 배치 보고서 수확 표에 쓴다
                   "harvest_bottles": _num(g(64, 2)), "baby_bottles": _num(g(64, 4)),
                   "boxes": _num(g(63, 12)), "boxes_cum": _num(g(64, 12))})
-        Q += _qc_rows(rows, d)
+        Q += _qc_rows(rows, d, text_room=bool(farm))
+    if farm:
+        return {"paengi2_harvest": pd.DataFrame(H), "paengi2_qc": pd.DataFrame(Q)}
     return {"paengi_harvest": pd.DataFrame(H), "paengi_qc": pd.DataFrame(Q)}
+
+
+def parse_paengi2_work(path):
+    return parse_paengi_work(path, farm=FARM2)
 
 
 # ───────────────────────── 새송이 ─────────────────────────
@@ -412,7 +437,7 @@ def parse_ss_room_qc(path):
 
 LEDGER_DROPPED = {}      # 파일 → 다른 달이라 버린 행 수 (parse_ledger)
 MONTH_DROPPED = {}       # 파일 → 파일 이름의 달과 다른 날짜라 버린 행 수 (_keep_file_month)
-MONTH_DATASETS = ("paengi_daily", "paengi_harvest", "paengi_qc", "ss_daily", "ss_events", "ss_kgcat", "ss_room_pack")
+MONTH_DATASETS = ("paengi_daily", "paengi_harvest", "paengi_qc", "paengi2_daily", "paengi2_harvest", "paengi2_qc", "ss_daily", "ss_events", "ss_kgcat", "ss_room_pack")
 _FILE_MONTH = re.compile(r"(20\d{2})\s*년\s*(\d{1,2})\s*월")
 
 
@@ -438,13 +463,18 @@ def _keep_file_month(path, res):
 PARSE_RULES = {"ledger": 3, "bottling": 4, "cult_scrape_paengi": 2, "kwon_kwonji": 2}   # 읽는 규칙이 바뀌면 숫자를 올린다 → 그 자료를 내는 파일을 수정시각과 상관없이 다시 읽는다
 
 
-def parse_ledger(wb, crop, path):
-    """생산 상세일지의 '입출고내역' 시트 → 입출고 원장 (재고/입고/출고 행). 파일명의 연·월을 month 로."""
+FARM1, FARM2 = "제1농장", "제2농장"      # 팽이 포장실 일지: 제1농장 = 진성(송곡리), 제2농장 = 연우 1~4재배사(새송이에서 전환, 2026-12 첫 수확)
+FARM2_SEQ = 100000                      # 제2농장 원장 줄 번호는 이만큼 띄워 (crop, month, seq) 가 제1농장과 겹치지 않게 한다
+
+
+def parse_ledger(wb, crop, path, farm=None):
+    """생산 상세일지의 '입출고내역' 시트 → 입출고 원장 (재고/입고/출고 행). 파일명의 연·월을 month 로.
+    farm = '제2농장'이면 연우 팽이 일지 — crop 은 그대로 '팽이', farm 열로 구분한다 (v1.54.0)."""
     if "입출고내역" not in wb.sheetnames:
         return pd.DataFrame()
     m = re.search(r"(\d{4})년\s*(\d{1,2})월", os.path.basename(path))
     month = f"{m.group(1)}-{int(m.group(2)):02d}" if m else None
-    hdr, rows, seq = None, [], 0
+    hdr, rows, seq = None, [], (FARM2_SEQ if farm == FARM2 else 0)
     for r in wb["입출고내역"].iter_rows(min_row=1, values_only=True):
         if r and r[0] == "날짜":
             hdr = [str(c).replace("\n", "").replace(" ", "") if c else "" for c in r]
@@ -459,7 +489,8 @@ def parse_ledger(wb, crop, path):
         rows.append({"crop": crop, "month": month or pd.Timestamp(r[0]).strftime("%Y-%m"), "seq": seq, "date": _ts(r[0]), "type": typ,
                      "cust": d.get("거래처"), "sub": d.get("거래처세부"), "gubun": d.get("구분"), "eco": d.get("친환경"), "grade": d.get("등급"),
                      "name": d.get("규격명"), "spec": d.get("규격"), "unit": _fnum(d.get("단위중량")), "box": _fnum(d.get("수량(box)")),
-                     "kg": _fnum(d.get("중량(kg)")), "price": _fnum(d.get("단가(원)")), "amt": _fnum(d.get("금액(원)")), "note": d.get("비고")})
+                     "kg": _fnum(d.get("중량(kg)")), "price": _fnum(d.get("단가(원)")), "amt": _fnum(d.get("금액(원)")), "note": d.get("비고"),
+                     "farm": farm or (FARM1 if crop == "팽이" else None)})
     df = pd.DataFrame(rows)
     # 파일 이름의 달과 다른 달의 행은 버린다 — 새 달 파일을 지난달 파일을 복사해 만들면 지난달 입출고가 그대로 남아
     # 같은 출고가 두 번 잡힌다(2026-11 새송이 상세일지에 10월 출고 384행이 남아 10월 출하 대사가 전부 '확인 필요'로 뜸, v1.30.8).
@@ -1489,6 +1520,9 @@ SOURCES = [
     ("paengi", "*팽이 일일작업일지.xlsx", parse_paengi_work, True),
     ("ss", "*새송이 일일작업일지.xlsx", parse_ss_work, True),
     ("ss", "*새송이 상세일지.xlsx", parse_ss_detail, True),
+    # 제2농장(연우 1~4재배사) 팽이 — 새송이 작업일지 폴더에 '2026년 12월 팽이(연우) 생산 상세일지.xlsx' 로 들어온다 (v1.54.0)
+    ("ss", "*팽이(연우)*상세일지.xlsx", parse_paengi2_detail, True),
+    ("ss", "*팽이(연우)*일일작업일지.xlsx", parse_paengi2_work, True),
     ("ss_extra", "새송이 방별 포장량.xlsx", parse_ss_room_pack, False),
     ("cult", "*배양소관리.xlsx", parse_cult, True),
     # 원가 자료 (재배 관리자 폴더)
@@ -1604,6 +1638,7 @@ def run(progress=None, force=False):
         df = data[k]
         # 같은 날짜가 두 파일에 있으면 나중에 읽은 것을 남긴다
         dedup = {"paengi_daily": ["date"], "paengi_harvest": ["date"], "paengi_qc": ["date", "room", "kind"],
+                 "paengi2_daily": ["date"], "paengi2_harvest": ["date"], "paengi2_qc": ["date", "room", "kind"],
                  "ss_daily": ["date"], "ss_events": ["date", "event", "room"], "ss_kgcat": ["date"],
                  "ss_room_pack": ["date", "room"], "ss_room_in": ["입상일", "room"], "ss_room_qc": ["입상일", "room"],
                  "bottling": ["date", "crop"], "materials": ["month", "item"], "materials_block": ["month"],
@@ -1631,6 +1666,12 @@ def load(name):
         for c in df.columns:
             if c in ("date", "긁기일", "권지일", "일자", "접종일", "입상일", "일시", "입병일", "균긁기일", "수확일", "솎기일", "완료일"):
                 df[c] = pd.to_datetime(df[c], errors="coerce")
+        if name == "ledger" and not df.empty:
+            # farm 열은 v1.54.0 부터. 그 전에 읽어 둔 줄(팽이)은 모두 제1농장이다.
+            if "farm" not in df:
+                df["farm"] = None
+            df["farm"] = df["farm"].where(df["farm"].notna() & (df["farm"].astype(str) != "None"), None)
+            df.loc[df["farm"].isna() & (df["crop"] == "팽이"), "farm"] = FARM1
         return df
     return pd.DataFrame()
 

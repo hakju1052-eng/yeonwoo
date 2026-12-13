@@ -173,12 +173,74 @@ def ss_daily_clean(d=None):
     return d
 
 
+def paengi2_harvests():
+    """제2농장(연우 1~4재배사, 새송이에서 전환한 방) 팽이 수확 — '팽이(연우) 일일작업일지' 날짜 시트 + 일별생산일지 (v1.54.0).
+    하루 한 줄: [date, 수확방(일지 표기), rooms(['B01', …]), n_rooms, 수확병, 베이비병, 실수확병, 박스, kg, 병당g, 상등급비중, QC, QC일차, QC메모]
+    수확이 없는 날(실수확병 0)은 뺀다."""
+    cols = ["date", "수확방", "rooms", "n_rooms", "수확병", "베이비병", "실수확병", "박스", "kg", "병당g", "상등급비중", "QC", "QC일차", "QC메모"]
+    h = etl_logs.load("paengi2_harvest")
+    if h.empty:
+        return pd.DataFrame(columns=cols)
+    h = h[pd.to_numeric(h["bottles"], errors="coerce").fillna(0) > 0].copy()
+    if h.empty:
+        return pd.DataFrame(columns=cols)
+    d = etl_logs.load("paengi2_daily")
+    kg = d.set_index(d["date"].dt.normalize())["total_kg"] if not d.empty else pd.Series(dtype=float)
+    q = etl_logs.load("paengi2_qc")
+    rows = []
+    for _, r in h.sort_values("date").iterrows():
+        day = pd.Timestamp(r["date"]).normalize()
+        raw = [x.strip() for x in re.split(r"[,，/·\s]+", str(r.get("harvest_rooms") or "")) if x.strip()]
+        rooms = [c for c in (ss_room_code(x) for x in raw) if c]
+        qq = q[q["date"].dt.normalize() == day] if not q.empty else q
+        rows.append({"date": day, "수확방": ", ".join(raw) or None, "rooms": rooms, "n_rooms": len(rooms),
+                     "수확병": r.get("harvest_bottles"), "베이비병": r.get("baby_bottles"), "실수확병": r.get("bottles"),
+                     "박스": r.get("boxes"), "kg": kg.get(day, np.nan), "병당g": r.get("g_per_bottle"), "상등급비중": r.get("grade_top"),
+                     "QC": qq["score"].mean() if len(qq) else np.nan,
+                     "QC일차": qq["day_n"].dropna().iloc[0] if len(qq) and qq["day_n"].notna().any() else np.nan,
+                     "QC메모": " / ".join(str(x) for x in qq["note"].dropna().unique()) if len(qq) and "note" in qq else None})
+    return pd.DataFrame(rows, columns=cols)
+
+
+def paengi_farm_daily(days=31, today=None):
+    """제1농장(진성)·제2농장(연우) 팽이 일별 생산 나란히 — 최근 days일 가운데 생산이 있는 날 (v1.54.0).
+    [date, 1농장kg, 1농장병, 1농장병당g, 2농장kg, 2농장병, 2농장병당g, 2농장방, 합계kg, 합계박스(5.1kg), 합계병, 합계병당g]"""
+    cols = ["date", "1농장kg", "1농장병", "1농장병당g", "2농장kg", "2농장병", "2농장병당g", "2농장방", "합계kg", "합계박스", "합계병", "합계병당g"]
+    d1, h1 = etl_logs.load("paengi_daily"), etl_logs.load("paengi_harvest")
+    H2 = paengi2_harvests()
+    if d1.empty and H2.empty:
+        return pd.DataFrame(columns=cols)
+    now = pd.Timestamp(today).normalize() if today is not None else pd.Timestamp.today().normalize()
+    lo = now - pd.Timedelta(days=days)
+    A1 = pd.DataFrame(columns=["date", "1농장kg"])
+    if not d1.empty:
+        A1 = d1.assign(date=d1["date"].dt.normalize()).groupby("date")["total_kg"].sum().rename("1농장kg").reset_index()
+    if not h1.empty:
+        hh = h1.assign(date=h1["date"].dt.normalize())[["date", "bottles", "g_per_bottle"]].rename(columns={"bottles": "1농장병", "g_per_bottle": "1농장병당g"})
+        A1 = A1.merge(hh.drop_duplicates("date", keep="last"), on="date", how="outer")
+    A2 = H2[["date", "kg", "실수확병", "병당g", "수확방"]].rename(columns={"kg": "2농장kg", "실수확병": "2농장병", "병당g": "2농장병당g", "수확방": "2농장방"}) if not H2.empty \
+        else pd.DataFrame(columns=["date", "2농장kg", "2농장병", "2농장병당g", "2농장방"])
+    T = A1.merge(A2, on="date", how="outer")
+    for c in cols:
+        if c not in T:
+            T[c] = np.nan
+    for c in ("1농장kg", "1농장병", "1농장병당g", "2농장kg", "2농장병", "2농장병당g"):
+        T[c] = pd.to_numeric(T[c], errors="coerce")
+    T = T[(T["date"] > lo) & (T["date"] <= now) & ((T["1농장kg"].fillna(0) > 0) | (T["2농장kg"].fillna(0) > 0) | (T["2농장병"].fillna(0) > 0))]
+    T["합계kg"] = T["1농장kg"].fillna(0) + T["2농장kg"].fillna(0)
+    T["합계박스"] = T["합계kg"] / 5.1
+    T["합계병"] = T["1농장병"].fillna(0) + T["2농장병"].fillna(0)
+    T["합계병당g"] = np.where(T["합계병"] > 0, 1000 * T["합계kg"] / T["합계병"].where(T["합계병"] > 0), np.nan)
+    return T[cols].sort_values("date", ascending=False).reset_index(drop=True)
+
+
 def paengi_in_ss_rooms(env=None, today=None):
     """새송이 재배사로 옮긴 팽이 — 전환 방의 팽이 입상 목록. 새송이 일지의 '입상'(전환일 이후)과 업무일지의
     '…팽이 …병 입상'을 합친다(같은 방 ±1일은 한 건). 병수는 업무일지 > 새송이 일지 순.
     반환 [방, 입상일, 경과일(입상일=1), 병수, 다음입상, 최근온도, 최근습도, 최근CO2, 설정온도, 기록일, 출처]"""
     sw = crop_switches()
-    cols = ["방", "입상일", "경과일", "병수", "접종일", "긁기불량", "불량률%", "다음입상", "최근온도", "최근습도", "최근CO2", "설정온도", "기록일", "출처"]
+    cols = ["방", "입상일", "경과일", "병수", "접종일", "긁기불량", "불량률%", "수확일", "수확병", "병당g", "수확박스", "QC",
+            "다음입상", "최근온도", "최근습도", "최근CO2", "설정온도", "기록일", "출처"]
     if not sw:
         return pd.DataFrame(columns=cols)
     W = _SW_CACHE.get("W")
@@ -229,6 +291,28 @@ def paengi_in_ss_rooms(env=None, today=None):
     for c in ("최근온도", "최근습도", "최근CO2", "설정온도"):
         T[c] = np.nan
     T["기록일"] = pd.NaT
+    # 수확 연결 (v1.54.0): 제2농장 일일작업일지의 수확 방('2-1' → B01) — 그 방의 입상일 뒤 20일부터 다음 입상 전까지의 수확일.
+    # 하루에 여러 방을 같이 수확하면 병·박스는 방 수로 나눈 값(어림), 병당g·QC 는 그날 값.
+    T["수확일"] = pd.NaT
+    for c in ("수확병", "병당g", "수확박스", "QC"):
+        T[c] = np.nan
+    try:
+        H2 = paengi2_harvests()
+    except Exception:
+        H2 = pd.DataFrame()
+    if len(H2):
+        for i, r in T.iterrows():
+            lo_, hi_ = r["입상일"] + pd.Timedelta(days=20), end.iloc[i] if pd.notna(T.at[i, "다음입상"]) else r["입상일"] + pd.Timedelta(days=75)
+            x = H2[H2["rooms"].map(lambda v: r["방"] in v) & (H2["date"] >= lo_) & (H2["date"] <= hi_)]
+            if x.empty:
+                continue
+            w = 1.0 / x["n_rooms"].clip(lower=1)
+            T.at[i, "수확일"] = x["date"].min()
+            T.at[i, "수확병"] = (pd.to_numeric(x["실수확병"], errors="coerce") * w).sum()
+            T.at[i, "수확박스"] = (pd.to_numeric(x["박스"], errors="coerce") * w).sum()
+            kgs = (pd.to_numeric(x["kg"], errors="coerce") * w).sum(min_count=1)
+            T.at[i, "병당g"] = 1000 * kgs / T.at[i, "수확병"] if pd.notna(kgs) and T.at[i, "수확병"] > 0 else pd.to_numeric(x["병당g"], errors="coerce").mean()
+            T.at[i, "QC"] = pd.to_numeric(x["QC"], errors="coerce").mean()
     env = env_daily() if env is None else env
     if env is not None and not env.empty:
         for i, r in T.iterrows():
@@ -1062,6 +1146,25 @@ def paengi_monthly():
         return pd.DataFrame()
     d["m"] = d.date.dt.strftime("%Y-%m")
     out = d.groupby("m").agg(생산kg=("total_kg", "sum"), 입상병수=("ipsang", "sum"), 생산일=("total_kg", lambda s: (s.fillna(0) > 0).sum())).reset_index()
+    # 제2농장(연우 1~4재배사) — 생산kg·입상병수는 두 농장 합, 제2농장 몫은 따로 열로 (v1.54.0). 병당중량·상등급비중·QC 는 제1농장 그대로.
+    d2 = etl_logs.load("paengi2_daily")
+    if not d2.empty and (pd.to_numeric(d2["total_kg"], errors="coerce").fillna(0).sum() > 0 or pd.to_numeric(d2["ipsang"], errors="coerce").fillna(0).sum() > 0):
+        d2["m"] = d2.date.dt.strftime("%Y-%m")
+        g2 = d2.groupby("m").agg(_kg2=("total_kg", "sum"), _ip2=("ipsang", "sum")).reset_index()
+        H2 = paengi2_harvests()
+        if len(H2):
+            H2 = H2.assign(m=H2["date"].dt.strftime("%Y-%m"))
+            hb = H2.groupby("m").agg(_b2=("실수확병", "sum")).reset_index()
+            g2 = g2.merge(hb, on="m", how="left")
+        else:
+            g2["_b2"] = np.nan
+        out = out.merge(g2, on="m", how="outer").sort_values("m").reset_index(drop=True)
+        out["제2농장kg"] = out["_kg2"].fillna(0)
+        out["생산kg"] = out["생산kg"].fillna(0) + out["제2농장kg"]
+        out["입상병수"] = out["입상병수"].fillna(0) + out["_ip2"].fillna(0)
+        out["병당중량(2농장)"] = np.where(out["_b2"].fillna(0) > 0, 1000 * out["_kg2"] / out["_b2"].where(out["_b2"] > 0), np.nan)
+        out = out.drop(columns=["_kg2", "_ip2", "_b2"])
+        out.loc[out["제2농장kg"] <= 0, "제2농장kg"] = np.nan
     if not h.empty:
         h["m"] = h.date.dt.strftime("%Y-%m")
         hh = h.groupby("m").agg(병당중량=("g_per_bottle", "mean"), 상등급비중=("grade_top", "mean")).reset_index()
@@ -2719,6 +2822,7 @@ CHECK_ITEMS = [  # (구분, 항목, 데이터셋, 날짜열, 값 만들기, 요�
     ("배양센터", "권지(생육실 입실)", "cult_kwonji", "권지일", lambda g: ", ".join(f"발이실{int(r.발이실)}→생육실{int(r.생육실)} {r.입상량:,.0f}병" for r in g.itertuples() if pd.notna(r.생육실)) if len(g) else None),
     ("팽이", "생산일지(입상·생산)", "paengi_daily", "date", lambda g: f"생산 {g['total_kg'].sum():,.0f}kg · 입상 {g['ipsang'].sum():,.0f}병 (발이실 {g['balsil'].iloc[0]}, 생육실 {g['saengsil'].iloc[0]})" if len(g) and (g['total_kg'].sum() > 0 or g['ipsang'].sum() > 0) else None),
     ("팽이", "수확·QC", "paengi_harvest", "date", lambda g: f"수확방 {g['harvest_rooms'].iloc[0]} · {g['bottles'].sum():,.0f}병 · {g['g_per_bottle'].mean():.0f}g/병" if len(g) else None),
+    ("팽이", "제2농장 수확(연우)", "paengi2_harvest", "date", lambda g: f"수확방 {g['harvest_rooms'].iloc[0]} · {g['bottles'].sum():,.0f}병 · {g['g_per_bottle'].mean():.0f}g/병" if len(g) else None),
     ("팽이", "입출고 장부", "ledger_p", "date", lambda g: f"입고 {g[g['type'].isin(['입고','재고','매입','실사'])]['kg'].sum():,.0f}kg · 출고 {g[g['type'].isin(['출고','클레임출고','기타출고','폐기'])]['kg'].sum():,.0f}kg ({len(g)}건)" if len(g) else None),
     ("새송이", "작업일지(생산·작업)", "ss_daily", "date", lambda g: f"생산 {g['kg'].sum():,.0f}kg" + "".join(f" · {ev} {g[ev].iloc[0]}" for ev in ("입상", "뒤집기", "솎기", "수확", "폐상", "탈병") if ev in g and pd.notna(g[ev].iloc[0])) if len(g) and g['kg'].sum() > 0 else None),
     ("새송이", "입출고 장부", "ledger_s", "date", lambda g: f"입고 {g[g['type'].isin(['입고','재고','매입','실사'])]['kg'].sum():,.0f}kg · 출고 {g[g['type'].isin(['출고','클레임출고','기타출고','폐기'])]['kg'].sum():,.0f}kg ({len(g)}건)" if len(g) else None),
@@ -2755,6 +2859,8 @@ def _check_sources():
     src = {}
     for name in ("bottling", "cult_inoc", "spawn_tanks", "cult_scrape_paengi", "cult_scrape_ss", "cult_kwonji", "paengi_daily", "paengi_harvest", "ss_daily"):
         src[name] = etl_logs.load(name)
+    h2 = etl_logs.load("paengi2_harvest")               # 제2농장: 수확이 있는 날만 (빈 날짜 시트는 기록으로 치지 않음)
+    src["paengi2_harvest"] = h2[pd.to_numeric(h2["bottles"], errors="coerce").fillna(0) > 0] if not h2.empty else h2
     # 팽이 균긁기·권지는 배양소관리에 아직 안 적힌 날을 재배일보로 잇는다 (v1.41.0)
     src["cult_scrape_paengi"] = scrapes_paengi_raw()
     src["cult_kwonji"] = kwonji_paengi_raw()

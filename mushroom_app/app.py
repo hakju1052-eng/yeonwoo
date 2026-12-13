@@ -71,6 +71,63 @@ def load_ss_paengi(ver):
     return A.paengi_in_ss_rooms(load_env(ver))
 
 
+@st.cache_data(max_entries=2, show_spinner=False)
+def load_farm2(ver):
+    """제2농장(연우 1~4재배사) 팽이 수확 일지와 농장별 일별 생산 (v1.54.0)"""
+    return A.paengi2_harvests(), A.paengi_farm_daily(days=45)
+
+
+def farm2_box(ver):
+    """제2농장 팽이 수확 — 전환 방 표 아래에 붙는다 (v1.54.0)"""
+    try:
+        H2, FD = load_farm2(ver)
+    except Exception as e:
+        st.caption(f"제2농장 수확 표를 만들지 못했습니다: {e}"); return
+    if H2 is None or H2.empty:
+        st.caption("제2농장(연우 1~4재배사) 수확 기록은 아직 없습니다 — '팽이(연우) 일일작업일지'에 수확이 적히면 여기에 나옵니다.")
+        return
+    st.markdown("**제2농장(연우 1~4재배사) 수확 일지**")
+    last = H2.sort_values("date").iloc[-1]
+    c = st.columns(4)
+    c[0].metric("수확한 날", f"{len(H2)}일", f"{H2['date'].min():%m/%d}부터", delta_color="off")
+    c[1].metric("누적 실수확", f"{pd.to_numeric(H2['실수확병'], errors='coerce').sum():,.0f}병", f"{pd.to_numeric(H2['박스'], errors='coerce').sum():,.0f}박스", delta_color="off")
+    tot_kg, tot_b = pd.to_numeric(H2["kg"], errors="coerce").sum(), pd.to_numeric(H2["실수확병"], errors="coerce").sum()
+    c[2].metric("평균 병당 중량", f"{1000 * tot_kg / tot_b:,.1f} g" if tot_b > 0 and tot_kg > 0 else "–",
+                f"최근 {last['date']:%m/%d} {last['병당g']:,.1f} g" if pd.notna(last["병당g"]) else None, delta_color="off")
+    hb, bb = pd.to_numeric(H2["수확병"], errors="coerce").sum(), pd.to_numeric(H2["베이비병"], errors="coerce").sum()
+    c[3].metric("베이비 비율", f"{100 * bb / hb:.1f} %" if hb > 0 else "–", "수확 병 가운데 베이비로 빠진 병", delta_color="off")
+    X = H2.drop(columns=["rooms", "n_rooms"]).sort_values("date", ascending=False).copy()
+    X.insert(2, "방", H2.sort_values("date", ascending=False)["rooms"].map(lambda v: ", ".join(v)).values)
+    X["베이비%"] = 100 * pd.to_numeric(X["베이비병"], errors="coerce") / pd.to_numeric(X["수확병"], errors="coerce")
+    X["상등급%"] = 100 * pd.to_numeric(X["상등급비중"], errors="coerce")
+    X["date"] = X["date"].dt.date
+    X = X[["date", "수확방", "방", "수확병", "베이비병", "베이비%", "실수확병", "박스", "kg", "병당g", "상등급%", "QC", "QC일차", "QC메모"]]
+    st.dataframe(X, hide_index=True, **_FULL,
+                 column_config={"date": st.column_config.DateColumn("날짜"), "수확방": st.column_config.TextColumn("수확 방(일지)"),
+                                "방": st.column_config.TextColumn("방", help="유니팜·전환 방 표의 방 이름 (2-1 = B01)"),
+                                "수확병": st.column_config.NumberColumn("수확 병", format="localized"), "베이비병": st.column_config.NumberColumn("베이비 병", format="localized"),
+                                "베이비%": st.column_config.NumberColumn("베이비 %", format="%.1f"),
+                                "실수확병": st.column_config.NumberColumn("실수확 병", format="localized"), "박스": st.column_config.NumberColumn("박스", format="localized"),
+                                "kg": st.column_config.NumberColumn("생산 kg", format="localized"), "병당g": st.column_config.NumberColumn("병당 g", format="%.1f"),
+                                "상등급%": st.column_config.NumberColumn("상 등급 %", format="%.1f"), "QC": st.column_config.NumberColumn("QC 점수", format="%.1f"),
+                                "QC일차": st.column_config.NumberColumn("QC 일차", format="%.0f")})
+    if FD is not None and not FD.empty:
+        st.markdown("**농장별 일별 생산** — 제1농장(진성) · 제2농장(연우) · 합계")
+        Y = FD.copy(); Y["date"] = Y["date"].dt.date
+        st.dataframe(Y, hide_index=True, **_FULL,
+                     column_config={"date": st.column_config.DateColumn("날짜"),
+                                    "1농장kg": st.column_config.NumberColumn("제1농장 kg", format="localized"), "1농장병": st.column_config.NumberColumn("제1농장 병", format="localized"),
+                                    "1농장병당g": st.column_config.NumberColumn("제1농장 병당 g", format="%.1f"),
+                                    "2농장kg": st.column_config.NumberColumn("제2농장 kg", format="localized"), "2농장병": st.column_config.NumberColumn("제2농장 병", format="localized"),
+                                    "2농장병당g": st.column_config.NumberColumn("제2농장 병당 g", format="%.1f"), "2농장방": st.column_config.TextColumn("제2농장 방"),
+                                    "합계kg": st.column_config.NumberColumn("합계 kg", format="localized"),
+                                    "합계박스": st.column_config.NumberColumn("합계 박스", format="%.0f", help="합계 kg ÷ 5.1"),
+                                    "합계병": st.column_config.NumberColumn("합계 병", format="localized"), "합계병당g": st.column_config.NumberColumn("합계 병당 g", format="%.1f")})
+    st.caption("자료: 포장실 '팽이(연우) 생산 상세일지'·'팽이(연우) 일일작업일지'(Z:\\안석구\\연우농원 새송이양송이\\작업일지) — 제1농장 일지와 같은 서식입니다. "
+               "제2농장 입출고(재고·입고·출고)는 팽이 장부에 함께 들어가 재고 검증·매출·시장 단가에 두 농장 합으로 잡히고, 월별 표의 생산kg·입상병수도 두 농장 합입니다(제2농장 몫은 '제2농장kg' 열). "
+               "제1농장 배치(발이실 → 생육실)의 병당 중량·QC 계산에는 섞이지 않습니다.")
+
+
 def ss_paengi_box(ver, expanded=True):
     """배치 탐색기에 '새송이 재배사로 옮긴 팽이' 표 (v1.40.0)"""
     try:
@@ -86,11 +143,18 @@ def ss_paengi_box(ver, expanded=True):
         X["기록일"] = pd.to_datetime(X["기록일"]).dt.date
         if "접종일" in X:
             X["접종일"] = pd.to_datetime(X["접종일"]).dt.date
+        if "수확일" in X:
+            X["수확일"] = pd.to_datetime(X["수확일"]).dt.date
         st.dataframe(X, hide_index=True, **_FULL,
                      column_config={"병수": st.column_config.NumberColumn(format="localized"),
                                     "접종일": st.column_config.DateColumn("접종일", help="재배일보 균긁기 시트의 접종일"),
                                     "긁기불량": st.column_config.NumberColumn("긁기 불량(병)", format="localized", help="재배일보 균긁기 시트 — 그 방에 넣을 때 버린 병"),
                                     "불량률%": st.column_config.NumberColumn("불량률 %", format="%.2f"),
+                                    "수확일": st.column_config.DateColumn("수확일", help="제2농장 일일작업일지에 그 방 수확이 처음 적힌 날 (v1.54.0)"),
+                                    "수확병": st.column_config.NumberColumn("실수확(병)", format="localized", help="베이비를 뺀 실수확 병 — 하루에 여러 방을 같이 수확한 날은 방 수로 나눈 값"),
+                                    "병당g": st.column_config.NumberColumn("병당 g", format="%.1f"),
+                                    "수확박스": st.column_config.NumberColumn("박스", format="localized"),
+                                    "QC": st.column_config.NumberColumn("QC 점수", format="%.1f"),
                                     "경과일": st.column_config.NumberColumn("경과일", help="입상일을 1일로 센 날 수 (다음 입상이 있으면 그 전날까지)"),
                                     "최근온도": st.column_config.NumberColumn("온도 °C", format="%.1f"), "설정온도": st.column_config.NumberColumn("설정 °C", format="%.1f"),
                                     "최근습도": st.column_config.NumberColumn("습도 %", format="%.0f"), "최근CO2": st.column_config.NumberColumn("CO2 ppm", format="localized"),
@@ -101,6 +165,7 @@ def ss_paengi_box(ver, expanded=True):
                    "들어가지 않고, 새송이 배치·입상 병수·새송이 이상 감시에서도 뺐습니다. 전환일: "
                    + ", ".join(f"{k} {v:%m/%d}" for k, v in sorted(sw.items(), key=lambda t: (t[1], t[0])))
                    + " — 새송이 마지막 입상(" + str(getattr(C, "SS_LAST_STOCK", "")) + ") 뒤 새송이 일지에 적힌 입상은 자동으로 팽이 전환 방이 됩니다. 고칠 땐 unifarm\\crop_switch.json.")
+        farm2_box(ver)
 
 
 @st.cache_data(max_entries=2, show_spinner=False)
@@ -377,7 +442,7 @@ def page_overview(ver):
         tabs = st.tabs(["팽이", "새송이", "배양실"])
         with tabs[0]:
             if not pm.empty:
-                st.dataframe(pm.iloc[::-1].style.format({c: "{:,.0f}" for c in ("생산kg", "입상병수")} | {c: "{:.1f}" for c in pm.columns if c.startswith(("병당", "QC"))} | {"상등급비중": "{:.2f}"}),
+                st.dataframe(pm.iloc[::-1].style.format({c: "{:,.0f}" for c in ("생산kg", "입상병수", "제2농장kg") if c in pm.columns} | {c: "{:.1f}" for c in pm.columns if c.startswith(("병당", "QC"))} | {"상등급비중": "{:.2f}"}),
                              hide_index=True, **_FULL)
         with tabs[1]:
             if not sm.empty:
