@@ -1569,7 +1569,41 @@ def source_files():
             if name.startswith("~$") or _too_old(rel) or any(k in rel for k in C.LOG_SKIP_DIRS):
                 continue
             out.append((kind, path, fn))
+    # 제2농장 일지는 이름에 괄호가 있어 glob 이 못 찾는 PC 가 있었다(2026-12-14) → 폴더를 직접 훑어 이름에 '팽이'·'연우'가 든 일지를 더한다
+    have = {p_ for _, p_, _ in out}
+    for path, fn in _farm2_walk():
+        if path not in have:
+            out.append(("ss", path, fn)); have.add(path)
     return out
+
+
+FARM2_DIAG = {}       # 마지막 source_files() 때 제2농장 일지를 어떻게 찾았는지 (run 이 갱신 기록에 한 줄 남긴다)
+
+
+def _farm2_walk():
+    """새송이 일지 폴더 아래에서 '…팽이(연우)… 상세일지.xlsx'·'…일일작업일지.xlsx' 를 os.walk 로 찾는다 → [(경로, 파서)]"""
+    base = C.log_dir("ss")
+    found, seen = [], []
+    try:
+        for root, dirs, files in os.walk(base):
+            rel = os.path.relpath(root, base)
+            if rel != "." and (_too_old(rel) or any(k in rel for k in C.LOG_SKIP_DIRS)):
+                dirs[:] = []
+                continue
+            for f in files:
+                if "팽이" not in f:
+                    continue
+                seen.append(f)
+                if f.startswith("~$") or not f.lower().endswith(".xlsx") or "연우" not in f:
+                    continue
+                if "일일작업일지" in f:
+                    found.append((os.path.join(root, f), parse_paengi2_work))
+                elif "상세일지" in f:
+                    found.append((os.path.join(root, f), parse_paengi2_detail))
+    except Exception as e:
+        FARM2_DIAG["error"] = repr(e)[:200]
+    FARM2_DIAG.update(base=base, found=[os.path.basename(p_) for p_, _ in found], seen=seen[:12])
+    return sorted(found)
 
 
 def run(progress=None, force=False):
@@ -1584,7 +1618,13 @@ def run(progress=None, force=False):
     # (예: 다음 달 파일을 지난달 파일 복사로 만들면 '같은 날짜는 나중 파일' 규칙에 지난달 파일 행이 밀려나고,
     #  그 뒤 다음 달 파일에서 지난달 시트를 지우면 지난달 행이 통째로 사라졌다 — 2026-10 새송이 일일작업일지)
     have = {k: (df._src.value_counts().to_dict() if not df.empty and "_src" in df else {}) for k, df in data.items()}
-    for kind, path, fn in source_files():
+    srcs = source_files()
+    if progress and FARM2_DIAG:
+        g_ = [p_ for k_, p_, f_ in srcs if f_ in (parse_paengi2_detail, parse_paengi2_work)]
+        progress(f"제2농장 일지 {len(g_)}개 (폴더 {FARM2_DIAG.get('base')}, 직접 훑어 찾은 것 {len(FARM2_DIAG.get('found', []))}개"
+                 + (f", 이름에 '팽이'가 든 파일: {FARM2_DIAG.get('seen')}" if not g_ else "")
+                 + (f", 오류 {FARM2_DIAG['error']}" if FARM2_DIAG.get("error") else "") + ")")
+    for kind, path, fn in srcs:
         if True:
             base = os.path.basename(path)
             key = path
