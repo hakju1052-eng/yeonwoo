@@ -2,7 +2,7 @@
 """엑셀 작업일지 자동 읽기. 파일 수정시각이 바뀐 것만 다시 읽어 parquet 캐시에 합친다.
 - 팽이: 팽이일지/**/*팽이 생산 상세일지.xlsx (일별생산일지), *팽이 일일작업일지.xlsx (날짜 시트: 수확·병당중량·QC)
 - 새송이: 새송이일지/**/*새송이 일일작업일지.xlsx (날짜 시트: 작업이력·생산kg), *새송이 상세일지.xlsx (규격별 생산)
-- 제2농장 팽이(v1.54.0): 새송이일지/**/*팽이(연우) 생산 상세일지.xlsx · *팽이(연우) 일일작업일지.xlsx — 서식은 팽이(제1농장)와 같고
+- 제2농장 팽이(v1.54.0): 새송이일지/**/*팽이 제2농장 생산 상세일지.xlsx · *팽이 제2농장 일일작업일지.xlsx(12/14 전 이름은 '팽이(연우)') — 서식은 팽이(제1농장)와 같고
   paengi2_daily · paengi2_harvest · paengi2_qc 로 따로 담는다. 입출고 원장(ledger)은 crop '팽이'·farm '제2농장'으로 함께 담는다.
 - 배양실: 배양소일지/**/*배양소관리.xlsx (접종·팽이균긁기·새송이균긁기·권지)
 - 수리 기록(v1.23.0): 권석현 폴더의 기계수리.xlsx · 가습기 수리내역.xlsx · 수리 완료 보고서.xls(수리비)
@@ -1520,9 +1520,8 @@ SOURCES = [
     ("paengi", "*팽이 일일작업일지.xlsx", parse_paengi_work, True),
     ("ss", "*새송이 일일작업일지.xlsx", parse_ss_work, True),
     ("ss", "*새송이 상세일지.xlsx", parse_ss_detail, True),
-    # 제2농장(연우 1~4재배사) 팽이 — 새송이 작업일지 폴더에 '2026년 12월 팽이(연우) 생산 상세일지.xlsx' 로 들어온다 (v1.54.0)
-    ("ss", "*팽이(연우)*상세일지.xlsx", parse_paengi2_detail, True),
-    ("ss", "*팽이(연우)*일일작업일지.xlsx", parse_paengi2_work, True),
+    # 제2농장(연우 1~4재배사) 팽이 일지('2026년 12월 팽이 제2농장 생산 상세일지.xlsx' — 12/14 전에는 '팽이(연우)')는
+    # 이름이 바뀌어도 찾도록 source_files() 의 _paengi_walk 가 더한다 (v1.54.1)
     ("ss_extra", "새송이 방별 포장량.xlsx", parse_ss_room_pack, False),
     ("cult", "*배양소관리.xlsx", parse_cult, True),
     # 원가 자료 (재배 관리자 폴더)
@@ -1568,42 +1567,79 @@ def source_files():
             rel = os.path.relpath(path, base)
             if name.startswith("~$") or _too_old(rel) or any(k in rel for k in C.LOG_SKIP_DIRS):
                 continue
+            if fn in (parse_paengi_detail, parse_paengi_work) and paengi_farm_of(name, kind) == FARM2:
+                continue                                  # 팽이일지 폴더에 놓인 제2농장 일지 — 아래 _paengi_walk 가 제2농장 판독기로 더한다
             out.append((kind, path, fn))
-    # 제2농장 일지는 이름에 괄호가 있어 glob 이 못 찾는 PC 가 있었다(2026-12-14) → 폴더를 직접 훑어 이름에 '팽이'·'연우'가 든 일지를 더한다
-    have = {p_ for _, p_, _ in out}
-    for path, fn in _farm2_walk():
-        if path not in have:
-            out.append(("ss", path, fn)); have.add(path)
+    # 팽이 포장실 일지는 이름이 바뀌어도 찾는다 (v1.54.1) — 2026-12-14 아침 포장실에서 '…팽이(연우) 생산 상세일지'를
+    # '…팽이 제2농장 생산 상세일지'로 바꿔 위 패턴에 안 걸렸다. 팽이·새송이 두 일지 폴더를 직접 훑어 더한다.
+    _n = lambda p_: os.path.normcase(os.path.normpath(p_))
+    have = {_n(p_) for _, p_, _ in out}
+    for kind, path, fn in _paengi_walk():
+        if _n(path) not in have:
+            out.append((kind, path, fn)); have.add(_n(path))
     return out
 
 
 FARM2_DIAG = {}       # 마지막 source_files() 때 제2농장 일지를 어떻게 찾았는지 (run 이 갱신 기록에 한 줄 남긴다)
+_PAENGI_LOG = re.compile(r"팽이.*(상세일지|일일작업일지)\.xlsx$", re.I)
 
 
-def _farm2_walk():
-    """새송이 일지 폴더 아래에서 '…팽이(연우)… 상세일지.xlsx'·'…일일작업일지.xlsx' 를 os.walk 로 찾는다 → [(경로, 파서)]"""
-    base = C.log_dir("ss")
-    found, seen = [], []
-    try:
-        for root, dirs, files in os.walk(base):
-            rel = os.path.relpath(root, base)
-            if rel != "." and (_too_old(rel) or any(k in rel for k in C.LOG_SKIP_DIRS)):
-                dirs[:] = []
-                continue
-            for f in files:
-                if "팽이" not in f:
+def paengi_farm_of(name, kind):
+    """팽이 포장실 일지 파일이 어느 농장 것인가. 이름에 '제2농장'·'연우' → 제2농장, '제1농장'·'진성' → 제1농장,
+    표시가 없으면 폴더로: 새송이(연우농원) 일지 폴더 = 제2농장, 팽이일지 폴더 = 제1농장."""
+    if "제2농장" in name or "2농장" in name or "연우" in name:
+        return FARM2
+    if "제1농장" in name or "1농장" in name or "진성" in name:
+        return FARM1
+    return FARM2 if kind == "ss" else FARM1
+
+
+def _paengi_walk():
+    """팽이일지·새송이일지 폴더 아래의 '…팽이…상세일지.xlsx'·'…팽이…일일작업일지.xlsx' → [(종류, 경로, 파서)].
+    같은 폴더·같은 달·같은 종류의 제2농장 일지가 둘이면(이름을 바꾼 뒤 사본 폴더에 옛 이름 파일이 남은 경우) 수정시각이 늦은 것,
+    수정시각도 같으면 이름에 '제2농장'이 든 것만 읽는다."""
+    found, seen2, err = [], [], None
+    for kind in ("paengi", "ss"):
+        base = C.log_dir(kind)
+        try:
+            for root, dirs, files in os.walk(base):
+                rel = os.path.relpath(root, base)
+                if rel != "." and (_too_old(rel) or any(k in rel for k in C.LOG_SKIP_DIRS)):
+                    dirs[:] = []
                     continue
-                seen.append(f)
-                if f.startswith("~$") or not f.lower().endswith(".xlsx") or "연우" not in f:
-                    continue
-                if "일일작업일지" in f:
-                    found.append((os.path.join(root, f), parse_paengi2_work))
-                elif "상세일지" in f:
-                    found.append((os.path.join(root, f), parse_paengi2_detail))
-    except Exception as e:
-        FARM2_DIAG["error"] = repr(e)[:200]
-    FARM2_DIAG.update(base=base, found=[os.path.basename(p_) for p_, _ in found], seen=seen[:12])
-    return sorted(found)
+                for f in files:
+                    if "팽이" not in f or f.startswith("~$"):
+                        continue
+                    farm = paengi_farm_of(f, kind)
+                    if farm == FARM2:
+                        seen2.append(f)
+                    m = _PAENGI_LOG.search(f)
+                    if not m:
+                        continue
+                    work = m.group(1) == "일일작업일지"
+                    fn = (parse_paengi2_work if work else parse_paengi2_detail) if farm == FARM2 else (parse_paengi_work if work else parse_paengi_detail)
+                    found.append((kind, os.path.join(root, f), fn, farm, work))
+        except Exception as e:
+            err = repr(e)[:200]
+    best = {}
+    for kind, path, fn, farm, work in found:
+        if farm != FARM2:
+            continue
+        mm = _FILE_MONTH.search(os.path.basename(path))
+        key = (os.path.dirname(path), mm.groups() if mm else os.path.basename(path), work)
+        try:
+            rank = (os.path.getmtime(path), "제2농장" in os.path.basename(path))
+        except OSError:
+            rank = (0, False)
+        if key not in best or rank > best[key][0]:
+            best[key] = (rank, path)
+    keep2 = {v[1] for v in best.values()}
+    out = [(kind, path, fn) for kind, path, fn, farm, work in found if farm != FARM2 or path in keep2]
+    FARM2_DIAG.clear()
+    FARM2_DIAG.update(base=C.log_dir("ss"), found=[os.path.basename(p_) for p_ in sorted(keep2)], seen=seen2[:12])
+    if err:
+        FARM2_DIAG["error"] = err
+    return sorted(out, key=lambda t: t[1])
 
 
 def run(progress=None, force=False):
@@ -1621,9 +1657,9 @@ def run(progress=None, force=False):
     srcs = source_files()
     if progress and FARM2_DIAG:
         g_ = [p_ for k_, p_, f_ in srcs if f_ in (parse_paengi2_detail, parse_paengi2_work)]
-        progress(f"제2농장 일지 {len(g_)}개 (폴더 {FARM2_DIAG.get('base')}, 직접 훑어 찾은 것 {len(FARM2_DIAG.get('found', []))}개"
-                 + (f", 이름에 '팽이'가 든 파일: {FARM2_DIAG.get('seen')}" if not g_ else "")
-                 + (f", 오류 {FARM2_DIAG['error']}" if FARM2_DIAG.get("error") else "") + ")")
+        if not g_ or FARM2_DIAG.get("error"):           # 못 찾았을 때만 갱신 기록에 남긴다
+            progress(f"제2농장 일지 {len(g_)}개 (폴더 {FARM2_DIAG.get('base')}, 이름에 '팽이'가 든 파일: {FARM2_DIAG.get('seen')}"
+                     + (f", 오류 {FARM2_DIAG['error']}" if FARM2_DIAG.get("error") else "") + ")")
     for kind, path, fn in srcs:
         if True:
             base = os.path.basename(path)

@@ -84,7 +84,7 @@ def farm2_box(ver):
     except Exception as e:
         st.caption(f"제2농장 수확 표를 만들지 못했습니다: {e}"); return
     if H2 is None or H2.empty:
-        st.caption("제2농장(연우 1~4재배사) 수확 기록은 아직 없습니다 — '팽이(연우) 일일작업일지'에 수확이 적히면 여기에 나옵니다.")
+        st.caption("제2농장(연우 1~4재배사) 수확 기록은 아직 없습니다 — '팽이 제2농장 일일작업일지'에 수확이 적히면 여기에 나옵니다.")
         return
     st.markdown("**제2농장(연우 1~4재배사) 수확 일지**")
     last = H2.sort_values("date").iloc[-1]
@@ -123,7 +123,7 @@ def farm2_box(ver):
                                     "합계kg": st.column_config.NumberColumn("합계 kg", format="localized"),
                                     "합계박스": st.column_config.NumberColumn("합계 박스", format="%.0f", help="합계 kg ÷ 5.1"),
                                     "합계병": st.column_config.NumberColumn("합계 병", format="localized"), "합계병당g": st.column_config.NumberColumn("합계 병당 g", format="%.1f")})
-    st.caption("자료: 포장실 '팽이(연우) 생산 상세일지'·'팽이(연우) 일일작업일지'(Z:\\안석구\\연우농원 새송이양송이\\작업일지) — 제1농장 일지와 같은 서식입니다. "
+    st.caption("자료: 포장실 '팽이 제2농장 생산 상세일지'·'팽이 제2농장 일일작업일지'(Z:\\안석구\\연우농원 새송이양송이\\작업일지) — 제1농장 일지와 같은 서식입니다. "
                "제2농장 입출고(재고·입고·출고)는 팽이 장부에 함께 들어가 재고 검증·매출·시장 단가에 두 농장 합으로 잡히고, 월별 표의 생산kg·입상병수도 두 농장 합입니다(제2농장 몫은 '제2농장kg' 열). "
                "제1농장 배치(발이실 → 생육실)의 병당 중량·QC 계산에는 섞이지 않습니다.")
 
