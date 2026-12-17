@@ -488,7 +488,7 @@ def page_overview(ver):
             else:
                 cnt = an.groupby(["심각도", "분류"]).size().reset_index(name="건수")
                 st.dataframe(cnt, hide_index=True, **_FULL)
-                st.caption("자세한 내용은 왼쪽 **이상 감시** 페이지")
+                st.caption("자세한 내용은 왼쪽 **일일 확인** 메뉴의 '이상 감시'")
 
 
 # ───────────────────────── 배치 탐색기: 수출 포장 후보(수확 예정 방의 예상 QC) ─────────────────────────
@@ -3096,24 +3096,49 @@ def _office_page(v, me):
         </script>""", height=0)
 
 
-NAV_LAST = "반가공 현황"    # 왼쪽 메뉴 구분선 아래에 따로 두는 메뉴 (v1.21.1). 그 아래에 경영 자료(관리자만, v1.26.7)
-
-
 def _nav_css(allowed):
-    """왼쪽 메뉴: '반가공 현황' 위에 구분선을 그어 스마트팜 메뉴와 나눠 보이게 한다. 관리자는 그 아래 '경영 자료'가 더 있다.
-    라디오 하나를 그대로 쓰고 CSS 로 선만 긋는다(선택·등급·접속 기록·맨 위로 올리기 동작은 그대로).
-    반가공 현황이 목록 끝(또는 끝에서 둘째)에 있을 때만 적용. 선택자는 스트림릿 버전과 상관없이 '라디오 묶음의 n번째 칸'만 본다."""
-    if not allowed or NAV_LAST not in allowed[-4:]:          # 그 아래에 경영 자료(관리자) · 자산 분석 · 태양광(최고관리자)까지 올 수 있다
+    """왼쪽 메뉴에 묶음 제목(auth.NAV_GROUPS)을 붙인다 (v1.56.0 — 그전에는 '반가공 현황' 위에 구분선만 있었다).
+    라디오 하나를 그대로 쓰고 CSS 로 제목·선만 그린다(선택·등급·접속 기록·맨 위로 올리기 동작은 그대로).
+    등급마다 보이는 메뉴가 달라서, 지금 보이는 목록에서 각 묶음의 첫 메뉴가 몇 번째인지 세어 그 칸 위에 제목을 단다.
+    선택자는 스트림릿 버전과 상관없이 '라디오 묶음의 n번째 칸'만 본다."""
+    if not allowed:
         return ""
-    nth = len(allowed) - allowed.index(NAV_LAST)          # 끝에서 몇 번째인가 (1 = 마지막)
     g = '[role="radiogroup"][aria-label="페이지"]'
     box = f'[data-testid="stSidebar"] :is([data-testid="stElementContainer"], .element-container, [data-testid="stRadio"]):has({g})'
     g = f'[data-testid="stSidebar"] {g}'
-    return f"""
-    {box}, {g} {{width:100% !important; max-width:100% !important}}
-    {g} > :nth-last-child({nth}) {{align-self:stretch; margin-top:.55rem; padding-top:.55rem;
-                        border-top:1px solid rgba(128,128,128,.35); border-top-color:color-mix(in srgb, currentColor 20%, transparent)}}
-    """
+    css = f"\n    {box}, {g} {{width:100% !important; max-width:100% !important}}"
+    first = True
+    for name, pages in auth.NAV_GROUPS:
+        mine = [p for p in allowed if p in pages]
+        if not mine:
+            continue
+        n = allowed.index(mine[0]) + 1
+        line = "" if first else ("margin-top:.5rem; padding-top:.5rem; border-top:1px solid rgba(128,128,128,.35); "
+                                 "border-top-color:color-mix(in srgb, currentColor 20%, transparent);")
+        css += f"""
+    {g} > :nth-child({n}) {{align-self:stretch; flex-wrap:wrap; {line}}}
+    {g} > :nth-child({n})::before {{content:"{name}"; flex:0 0 100%; font-size:.74rem; font-weight:600; opacity:.55; margin:0 0 .2rem 0; cursor:default}}"""
+        first = False
+    # 묶은 화면 안의 선택 줄(_subnav): 알약 모양 단추로 보이게 한다
+    m = '[data-testid="stMain"] [role="radiogroup"][aria-label="화면"]'
+    css += f"""
+    {m} {{gap:.45rem; padding-bottom:.55rem; border-bottom:1px solid rgba(128,128,128,.28)}}
+    {m} label {{padding:.28rem .85rem; margin:0; border-radius:999px; border:1px solid rgba(128,128,128,.4); cursor:pointer}}
+    {m} label:has(input:checked) {{background:rgba(128,128,128,.2); border-color:currentColor; font-weight:600}}
+    {m} label:hover {{background:rgba(128,128,128,.1)}}
+    @media print {{ {m} {{display:none !important}} }}"""
+    return css + "\n    "
+
+
+def _subnav(page):
+    """한 메뉴로 묶은 화면(auth.NAV_SUBS)에서 볼 화면을 고르는 줄 (v1.56.0). 고른 화면 하나만 그린다(탭처럼 전부 그리면 느림).
+    고른 값은 메뉴를 옮겼다 돌아와도 남는다."""
+    subs = auth.NAV_SUBS[page]
+    k = f"_sub_{page}"
+    cur = st.session_state.get(k)
+    sub = st.radio("화면", subs, index=subs.index(cur) if cur in subs else 0, horizontal=True, label_visibility="collapsed", key=f"subnav_{page}")
+    st.session_state[k] = sub
+    return sub
 
 
 def _scroll_hook():
@@ -3202,7 +3227,7 @@ def main():
         page = st.radio("페이지", allowed, label_visibility="collapsed",
                         format_func=lambda p: f"{p} 🔑" if p in key_ else (f"{p} 🔒" if p in lock else p))
         crop = ((st.radio("작물", list(C.CROPS), horizontal=True) if len(C.CROPS) > 1 else "팽이")
-                if page in ("배치 탐색기", "계절·월별 비교") else None)
+                if page in ("배치", "계절·월별 비교") else None)
         st.divider()
         if lock:
             st.caption("🔒 관리자에게만 보이는 메뉴" + (" · 🔑 최고관리자에게만" if key_ else ""))
@@ -3230,6 +3255,12 @@ def main():
             st.divider(); auth.sidebar_box()
     if page not in allowed:               # 주소를 직접 쳐서 들어오는 경우 막기
         st.error("이 페이지를 볼 수 있는 등급이 아닙니다."); return
+    # 한 메뉴로 묶은 화면은 위쪽 선택 줄에서 고른다. 아래부터 page 는 실제로 그리는 화면 이름(예전 메뉴 이름 그대로).
+    menu = page
+    if menu in auth.NAV_SUBS:
+        page = _subnav(menu)
+    if crop and page == "배치 이력":          # 작물 선택은 배치 탐색기·계절 비교에서만 쓴다
+        crop = None
     if not me.get("무인증") and st.session_state.get("_seen_page") != page:
         st.session_state["_seen_page"] = page
         auth.log_access(me, "페이지", page + (f" ({crop})" if crop else ""))
