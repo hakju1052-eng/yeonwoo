@@ -137,7 +137,7 @@ def ss_paengi_box(ver, expanded=True):
     if T is None or T.empty:
         return
     now = T[T["다음입상"].isna()]
-    with st.expander(f"새송이 재배사로 옮긴 팽이 — 전환한 방 {now['방'].nunique()}개", expanded=expanded):
+    with st.expander((f"새송이 재배사로 옮긴 팽이 — 전환한 방 {now['방'].nunique()}개" if C.SHOW_SS else f"제2농장(연우 재배사) 팽이 — 방 {now['방'].nunique()}개"), expanded=expanded):
         X = T.copy()
         X["입상일"] = X["입상일"].dt.date; X["다음입상"] = X["다음입상"].dt.date
         X["기록일"] = pd.to_datetime(X["기록일"]).dt.date
@@ -160,7 +160,12 @@ def ss_paengi_box(ver, expanded=True):
                                     "최근습도": st.column_config.NumberColumn("습도 %", format="%.0f"), "최근CO2": st.column_config.NumberColumn("CO2 ppm", format="localized"),
                                     "기록일": st.column_config.DateColumn("환경 기록일", help="유니팜 마지막 기록이 있는 날(그날 평균)")})
         sw = A.crop_switches()
-        st.caption("2026-11 새송이 재배를 끝내고 연우 재배사 방을 팽이로 바꾸는 중입니다. 새송이 일지의 '입상'(전환일 이후), 재배일보 균긁기 시트의 "
+        if not C.SHOW_SS:
+            st.caption("제2농장(연우 재배사) 방에 입상한 팽이입니다. 작업일지의 '입상', 재배일보 균긁기 시트의 '2동8번' 같은 줄(병수·불량·접종일), 업무일지의 입상 줄을 합쳤습니다. "
+                       "한 방에서 입상부터 수확까지 키우므로 아래 팽이 배치(권지 시트 기준)에는 들어가지 않습니다. 시작일: "
+                       + ", ".join(f"{k} {v:%m/%d}" for k, v in sorted(sw.items(), key=lambda t: (t[1], t[0]))) + ". 고칠 땐 unifarm\\crop_switch.json.")
+        else:
+          st.caption("2026-11 새송이 재배를 끝내고 연우 재배사 방을 팽이로 바꾸는 중입니다. 새송이 일지의 '입상'(전환일 이후), 재배일보 균긁기 시트의 "
                    "'2동8번' 같은 줄(병수·불량·접종일), 업무일지의 '새송이2-1번 팽이11520병 입상' 같은 줄을 합쳤습니다. 이 방들은 발이실 → 생육실 순환이 아니라 한 방에서 키우므로 아래 팽이 배치(권지 시트 기준)에는 "
                    "들어가지 않고, 새송이 배치·입상 병수·새송이 이상 감시에서도 뺐습니다. 전환일: "
                    + ", ".join(f"{k} {v:%m/%d}" for k, v in sorted(sw.items(), key=lambda t: (t[1], t[0])))
@@ -171,7 +176,10 @@ def ss_paengi_box(ver, expanded=True):
 @st.cache_data(max_entries=2, show_spinner=False)
 def load_monthly(ver):
     B, _ = load_ss(ver)
-    return A.paengi_monthly(), A.ss_monthly(B), A.cult_monthly()
+    cm = A.cult_monthly()
+    if not C.SHOW_SS and cm is not None and len(cm) and "항목" in cm:   # 새송이 숨김 (v1.55.0)
+        cm = cm[~cm["항목"].astype(str).str.contains("새송이")]
+    return A.paengi_monthly(), A.ss_monthly(B), cm
 
 
 @st.cache_data(max_entries=2, show_spinner=False)
@@ -293,7 +301,16 @@ OVERVIEW_DAYS = 7   # 개요의 이상 항목 기간 (14일 → 7일, v1.54.2 �
 
 @st.cache_data(max_entries=12, show_spinner="이상 항목 찾는 중…")
 def load_anomalies(ver, days):
-    return A.anomalies(load_env(ver), days=days)
+    an = A.anomalies(load_env(ver), days=days)
+    return _hide_ss_rows(an)
+
+
+def _hide_ss_rows(df):
+    """새송이를 숨길 때(C.SHOW_SS False) 글자에 '새송이'가 든 줄을 뺀다 (v1.55.0)."""
+    if C.SHOW_SS or df is None or not len(df):
+        return df
+    txt = df.select_dtypes(include="object").astype(str).agg(" ".join, axis=1)
+    return df[~txt.str.contains("새송이", na=False)].reset_index(drop=True)
 
 
 def f(v, d=0, unit=""):
@@ -431,7 +448,10 @@ def page_overview(ver):
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("환경 데이터 최신", last.strftime("%m/%d")); c1.caption(f"{env.room.nunique()}개 방")
     c2.metric("팽이 배치(완결)", f"{int(K['완결'].sum()) if not K.empty else 0}"); c2.caption(f"전체 {len(K)}")
-    c3.metric("새송이 배치(완결)", f"{int(B['완결'].sum()) if not B.empty else 0}"); c3.caption(f"전체 {len(B)}")
+    if C.SHOW_SS:
+        c3.metric("새송이 배치(완결)", f"{int(B['완결'].sum()) if not B.empty else 0}"); c3.caption(f"전체 {len(B)}")
+    else:
+        c3.metric("팽이 배치(진행 중)", f"{int((~K['완결']).sum()) if not K.empty else 0}"); c3.caption("발이실·생육실에 있는 배치")
     hi = int((an["심각도"] == "높음").sum()) if not an.empty else 0
     c4.metric(f"이상 항목({OVERVIEW_DAYS}일)", f"{len(an)}", f"높음 {hi}", delta_color="inverse")
     if not pm.empty and "병당중량" in pm:
@@ -442,19 +462,22 @@ def page_overview(ver):
     left, right = st.columns([3, 2])
     with left:
         st.subheader("월별 결과")
-        tabs = st.tabs(["팽이", "새송이", "배양실"])
+        tabs = st.tabs(["팽이", "새송이", "배양실"] if C.SHOW_SS else ["팽이", "배양실"])
         with tabs[0]:
             if not pm.empty:
                 st.dataframe(pm.iloc[::-1].style.format({c: "{:,.0f}" for c in ("생산kg", "입상병수", "제2농장kg") if c in pm.columns} | {c: "{:.1f}" for c in pm.columns if c.startswith(("병당", "QC"))} | {"상등급비중": "{:.2f}"}),
                              hide_index=True, **_FULL)
-        with tabs[1]:
+        if C.SHOW_SS:
+          with tabs[1]:
             if not sm.empty:
                 st.dataframe(sm.iloc[::-1].style.format({c: "{:,.0f}" for c in ("생산kg", "입상병수", "배치병수", "병당g")} | {c: "{:.1f}" for c in ("파지%", "미니%", "깎기%", "수확소요일", "재입상간격")}),
                              hide_index=True, **_FULL)
                 st.caption("병당g = 그 달 생산 kg ÷ 그 달 수확 시작한 배치의 입상 병수. 1월은 12월 입상분이 섞여 참고치.")
-        with tabs[2]:
+        with tabs[-1]:
             if not cm.empty:
                 pv = cm.pivot(index="m", columns="항목", values="비율%").round(2)
+                if not C.SHOW_SS:
+                    pv = pv[[c for c in pv.columns if "새송이" not in str(c)]]
                 st.dataframe(pv.tail(12).iloc[::-1], **_FULL)
     with right:
         st.subheader(f"최근 {OVERVIEW_DAYS}일 이상 항목")
@@ -811,7 +834,10 @@ def page_compare(ver, crop):
 @st.cache_data(max_entries=2, show_spinner=False)
 def load_cult(ver):
     env = load_env(ver)
-    return A.cult_env_monthly(env), A.cult_monthly()
+    cm = A.cult_monthly()
+    if not C.SHOW_SS and cm is not None and len(cm) and "항목" in cm:
+        cm = cm[~cm["항목"].astype(str).str.contains("새송이")]
+    return A.cult_env_monthly(env), cm
 
 
 def page_cult(ver):
@@ -920,17 +946,21 @@ def page_anomalies(ver):
     _recent_repairs_box(ver, RP, days)
     with st.expander("판정 기준"):
         R = C.RULES
+        _r_ss_set = "- **설정값 미사용**: 새송이 운전 중인데 습도 설정 <50% 또는 CO2 설정 >2,500ppm (2026년 4월 이전 방식)" if C.SHOW_SS else ""
+        _r_ss_scr = f", 새송이 >{R['scrape_bad_ss']}%" if C.SHOW_SS else ""
+        _r_ss_bot = (f"- **입상 병수**: 새송이 방당 병수가 같은 동(A~D) 최근 120일 중앙값에서 ±{R['ss_bottles_tol']:.0%} 넘게 벗어남 (동마다 방 크기가 다름)"
+                     if C.SHOW_SS else "")
         st.markdown(f"""
 기준은 2026년 1\\~10월 실측 분포로 정했습니다(v1.22.0). 정상 운전에서도 늘 생기는 값은 이상으로 보지 않고, 같은 방에서 며칠 이어진 센서 이상·장비 에러·추종오차는 **한 줄(N일 연속)** 로 묶어 마지막 날짜에 표시합니다.
 - **로그 중단**: 최근 60일 가동한 방의 마지막 기록이 {R['log_stale_days']}일 이상 전
 - **센서 이상**: 센서가 물리적으로 나올 수 없는 값을 보낸 시간이 하루 {R['sensor_bad_min']}분 이상. 습도 101\\~{R['hum_sat_max']:.0f}%는 센서 포화(물기)로, 냉각실 온도 {R['cool_room_temp_max']:.0f}℃까지는 뜨거운 솥 입고로 보고 빼며, 그 밖의 값(온도 −5\\~45°C 밖, 습도 음수·{R['hum_sat_max']:.0f}% 초과, CO2 0\\~20,000ppm 밖)만 셉니다. 내용에 어떤 항목·몇 번 센서가 어떤 값(최대/최소)을 보냈는지 표시됩니다. 범위 밖 값은 평균 계산에서 제외됩니다.
 - **장비 에러**: 에러 상태 필드가 하루 {R['err_min']}분 이상 (짧은 경보는 문 여닫이·제상 등으로 흔함)
 - **온도 추종오차**: 운전 80% 이상, 설정을 바꾸지 않은 날의 실측−설정 평균차 > {R['track_err_c']}°C. 입실·입상 당일과 다음날(병이 들어와 식는 중), 냉각실(매일 뜨거운 솥), 배양실(아래 따로), 발이실 1·2번은 보지 않음
-- **설정값 미사용**: 새송이 운전 중인데 습도 설정 <50% 또는 CO2 설정 >2,500ppm (2026년 4월 이전 방식)
+{_r_ss_set}
 - **억제 스케줄 늦음**: 팽이 발이실 11\\~14일차 설정온도가 1\\~6월 방식(14.5/11/5.5/4°C)보다 {R['suppress_tol_c']}°C 이상 높음
-- **배양 불량률**: 주간 균긁기 불량률 팽이 >{R['scrape_bad_paengi']}%, 새송이 >{R['scrape_bad_ss']}% (기준의 {R['scrape_high_mult']:g}배 이상이면 높음); 권지 불량률 >{R['kwonji_bad']}%
+- **배양 불량률**: 주간 균긁기 불량률 팽이 >{R['scrape_bad_paengi']}%{_r_ss_scr} (기준의 {R['scrape_high_mult']:g}배 이상이면 높음); 권지 불량률 >{R['kwonji_bad']}%
 - **배양실**: 습도 {R['cult_hum']}% 초과, 또는 설정과 온도가 {R['cult_temp_c']:g}°C 넘게 차이 나는 날이 최근 {R['cult_days']}일 이상 (배양실2는 평소 1.3°C 낮게 운전)
-- **입상 병수**: 새송이 방당 병수가 같은 동(A~D) 최근 120일 중앙값에서 ±{R['ss_bottles_tol']:.0%} 넘게 벗어남 (동마다 방 크기가 다름)
+{_r_ss_bot}
 - **접종 배지온도**: 종합관리의 솥별 접종온도가 {R['inoc_temp_low']:g}\\~{R['inoc_temp_high']:g}℃ 밖이면 중간, {R['inoc_temp_low_hi']:g}℃ 미만·{R['inoc_temp_high_hi']:g}℃ 초과면 높음 (2026년 실측 중앙 14.5℃). 접종일·작물별 한 줄에 순번과 온도를 적습니다 — 과냉(너무 차가움)·덜 식음(너무 뜨거움)
 - **냉각 느림**: 평소(같은 방·같은 솥수)의 {R['cool_slow_ratio']:g}배 이상이면서 {R['cool_slow_add_min']}분 넘게 늦게 식음. 냉각실 과냉(설정보다 {R['overcool_c']:g}℃ 넘게 낮음)은 {'**낮음**(참고)으로 표시' if R.get('overcool_alert') else '표시하지 않음 — 냉각실은 SYSNET 이 따로 제어하고 uni-farm 센서는 모니터링용(SYSNET 연결 뒤 다시 검토)'}
 - 감시 제외 방: {', '.join(sorted(C.MONITOR_EXCLUDE))} (창고 등 재배와 무관한 용도)
@@ -1037,7 +1067,7 @@ EQUIP_COLOR = {"냉방": "#2a78d6", "난방": "#eb6834", "가습": "#1baf7a", "�
 def load_equip(ver):
     K, PE = load_paengi(ver)
     _, SE = load_ss(ver)
-    D = A.equip_cycle_days(PE, SE, K)
+    D = A.equip_cycle_days(PE, SE if C.SHOW_SS else None, K)            # 새송이 숨김이면 팽이 묶음만 (v1.55.0)
     return D, A.equip_cycles(D)
 
 
@@ -1048,7 +1078,7 @@ def _equip_tab(ver, RP):
     if CY.empty:
         st.info("재배 주기와 유니팜 환경 기록을 잇지 못했습니다(배치 기록 또는 환경 데이터 없음)."); return
     c1, c2 = st.columns([3.2, 1.6])
-    grp = c1.radio("묶음 (방마다 설비 사양이 같은 곳끼리)", list(A.EQUIP_GROUPS), horizontal=True, key="eq_grp")
+    grp = c1.radio("묶음 (방마다 설비 사양이 같은 곳끼리)", [g for g in A.EQUIP_GROUPS if C.SHOW_SS or not g.startswith("새송이")], horizontal=True, key="eq_grp")
     ncyc = c2.radio("비교 범위", [1, 3], horizontal=True, key="eq_ncyc", format_func=lambda n: "최근 1주기" if n == 1 else "최근 3주기 평균")
     S = A.equip_rooms(CY, grp, ncyc)
     if S.empty:
@@ -1330,7 +1360,7 @@ def page_cost(ver):
     if not done.empty:
         last_m = done["월"].max()
         cols = st.columns(4)
-        for i, c in enumerate(("팽이", "새송이")):
+        for i, c in enumerate(C.CROPS):
             r = done[(done["월"] == last_m) & (done["작물"] == c)]
             if len(r):
                 r = r.iloc[0]
@@ -1354,7 +1384,7 @@ def page_cost(ver):
     st.dataframe(show.rename(columns={"보고서_합계": "월말보고 합계"}), hide_index=True, **_FULL,
                  column_config={c: st.column_config.NumberColumn(format="%.1f") for c in ("원재료비", "연료비", "배양전기", "생육전기", "합계", "월말보고 합계", "보고서 차이")}
                  | {"입병수": st.column_config.NumberColumn(format="%d"), "입병일수": st.column_config.NumberColumn(format="%d")})
-    st.caption("보고서 차이는 주로 전기요금 배분 방식(계량기 역할)과 새송이 입병수 집계 기준 차이에서 생깁니다. 원재료비는 원재료입고.xlsx 값을 그대로 씁니다.")
+    st.caption("보고서 차이는 주로 전기요금 배분 방식(계량기 역할)과 입병수 집계 기준 차이에서 생깁니다. 원재료비는 원재료입고.xlsx 값을 그대로 씁니다.")
     # 금액(원) 표
     with st.expander("월별 금액(원) 보기"):
         won = out.sort_values(["월", "작물"], ascending=[False, True])[["월", "작물", "입병수", "원재료비_원", "연료비_원", "배양전기_원", "생육전기_원"]]
@@ -1378,7 +1408,7 @@ def page_cost(ver):
     if SM.empty:
         st.info("매출 자료가 없습니다 (재배관리 매출분석 시트 · 포장실 상세일지 출고 내역).")
     else:
-        crop_s = st.radio("작물", ["팽이", "새송이"], horizontal=True, key="sales_crop")
+        crop_s = st.radio("작물", list(C.CROPS), horizontal=True, key="sales_crop") if len(C.CROPS) > 1 else "팽이"
         X = SM[SM.작물 == crop_s].copy()
         cur = X[X.연 == X.연.max()]
         if "병당마진" in X and cur["병당마진"].notna().any():
@@ -1430,7 +1460,7 @@ def page_stock(ver):
     st.title("재고 대사 — 생산·판매·재고 정확성")
     st.caption("생산 상세일지의 '입출고내역'(재고·입고·출고)을 읽어 매달 기초 + 입고 − 출고 = 계산 기말이 다음 달 기초와 맞는지 확인합니다. "
                "차이(월초 조정)는 실사·정정으로 고쳐 넣은 양이라 장부와 실물의 차이를 가늠하는 지표입니다. 일별로 출고가 장부 재고를 넘는 경우(음수 잔고)와 단가 없는 출고도 같이 봅니다.")
-    crop = st.radio("작물", ["팽이", "새송이"], horizontal=True, key="stock_crop")
+    crop = st.radio("작물", list(C.CROPS), horizontal=True, key="stock_crop") if len(C.CROPS) > 1 else "팽이"
     R, I, N, U = load_recon(ver, crop)
     if R.empty:
         st.info("입출고내역 자료가 없습니다. 생산 상세일지(팽이) / 새송이 상세일지에 '입출고내역' 시트가 있어야 합니다."); return
@@ -1479,7 +1509,7 @@ def page_stock(ver):
 # ───────────────────────── 페이지: 보고서 ─────────────────────────
 def page_report(ver, me=None):
     st.title("보고서")
-    st.caption("월간은 진단형(13쪽 안팎): 종합 판정 → 다음 달 과제 → 팽이 생산·수율 → 균긁기·권지 원인 분석 → 새송이·전환 → 배양실·종균 → 살균 → 이상 감시 → 수리 → 부록·판정 기준. "
+    st.caption("월간은 진단형(13쪽 안팎): 종합 판정 → 다음 달 과제 → 팽이 생산·수율 → 균긁기·권지 원인 분석 → " + ("새송이·전환" if C.SHOW_SS else "제2농장") + " → 배양실·종균 → 살균 → 이상 감시 → 수리 → 부록·판정 기준. "
                "주간은 2쪽 요약. PDF·엑셀로 내려받습니다. 매주 월요일 아침과 매월 1일 아침 갱신 때 자동으로도 만들어져 `분석결과\\01_리포트` 에 저장됩니다(월간은 회의용).")
     admin = auth.is_admin(me) if me is not None else False
     edition = "회의용"
@@ -1513,10 +1543,11 @@ def page_report(ver, me=None):
                     from mushroom_app import report_diag as RD
                     money = edition == "경영용" and admin
                     an, anp = RP.month_anomalies(env, key)
+                    an, anp = _hide_ss_rows(an), _hide_ss_rows(anp)
                     cost, stock = None, {}
                     if money:                                   # 원가·재고는 관리자가 경영용을 고를 때만 읽는다
                         cost, _ = load_cost(ver)
-                        for crop in ("팽이", "새송이"):
+                        for crop in C.CROPS:
                             try:
                                 stock[crop] = A.stock_recon(crop)[0]
                             except Exception:
@@ -1526,7 +1557,7 @@ def page_report(ver, me=None):
                                            edition="경영용" if money else "회의용", extra=extra)
                 else:
                     an = A.anomalies(env, days=8, ref_date=key)
-                    out = RP.build_weekly(key, pm, K, B, an, env, CY)
+                    out = RP.build_weekly(key, pm, K, B, _hide_ss_rows(an), env, CY)
                 st.session_state["report"] = (stem, out)
             except Exception as e:
                 st.error(f"생성 실패: {e}")
@@ -1684,7 +1715,7 @@ def page_checklist(ver):
         st.error(f"**입상한 방인데 유니팜 자료가 없는 방 {len(ND)}개** — 환경을 기록·감시하지 못하고 있습니다. 현장 제어반·통신(인터넷) 연결을 확인하세요.\n\n"
                  + "\n".join(f"- **{r['방']}**: {r['내용']}" for _, r in ND.iterrows()))
     else:
-        st.success("새송이 재배사로 옮긴 팽이 방(입상한 방)은 모두 유니팜 자료가 들어오고 있습니다.")
+        st.success(("새송이 재배사로 옮긴 팽이 방" if C.SHOW_SS else "제2농장 팽이 방") + "(입상한 방)은 모두 유니팜 자료가 들어오고 있습니다.")
 
     st.subheader(f"{first:%m/%d (%a)} 항목별 기록")
     V = T[["구분", "항목", first]].copy()
@@ -1714,7 +1745,7 @@ def page_checklist(ver):
     with st.expander("항목별 상세 (최근 일수 전체)"):
         W = T.copy(); W.columns = ["구분", "항목"] + [d.strftime("%m/%d") for d in dates]
         st.dataframe(W, hide_index=True, **_FULL, height=60 + 35 * len(W))
-    st.caption("자료: 재배일보(입병·살균), 살균솥 기록, 배양소관리(접종·균긁기·권지), 종균 관리 대장, 팽이 생산 상세일지·일일작업일지, 새송이 일일작업일지·상세일지(장부), 유니팜 로그. "
+    st.caption("자료: 재배일보(입병·살균), 살균솥 기록, 배양소관리(접종·균긁기·권지), 종균 관리 대장, 팽이 생산 상세일지·일일작업일지, " + ("새송이 일일작업일지·상세일지(장부)" if C.SHOW_SS else "제2농장 팽이 일지") + ", 유니팜 로그. "
                "일지는 오전·오후 갱신 때 반영되므로 '어제'가 기본입니다.")
 
 
@@ -2011,7 +2042,7 @@ def page_dossier(ver):
             Bv = B[cols_].rename(columns={"bid": "배치", "병당중량_표시": "병당중량"}).assign(입상일=B.입상일.dt.strftime("%Y-%m-%d")).round(2).reset_index(drop=True)
             ev = st.dataframe(Bv, hide_index=True, **_FULL, height=min(320, 38 + 35 * len(Bv)), on_select="rerun", selection_mode="single-row", key="bn_pick")
             rows = ev.selection.rows if ev is not None and hasattr(ev, "selection") else []
-        st.caption("살균 항목은 살균솥 기록이 있는 2026-03 이후 접종분에만 값이 있습니다. 새송이는 방별 수확 자료가 일부 기간뿐이라 우선 팽이만 제공합니다.")
+        st.caption("살균 항목은 살균솥 기록이 있는 2026-03 이후 접종분에만 값이 있습니다." + (" 새송이는 방별 수확 자료가 일부 기간뿐이라 우선 팽이만 제공합니다." if C.SHOW_SS else ""))
         if rows:
             bid_ = str(Bv.iloc[rows[0]]["배치"])
             st.session_state["_ctx_batch"] = bid_
@@ -2036,7 +2067,7 @@ def page_spawn(ver):
         st.info(f"종균 관리 대장을 아직 읽지 않았습니다. 데이터 관리 → '일지 다시 읽기' 를 누르세요. (원본: `{C.log_dir('cult_extra')}`)")
         return
     c1, c2, c3 = st.columns([1, 1, 2])
-    crop = c1.radio("품종", ["전체", "팽이", "새송이"], horizontal=True, key="sp_crop")
+    crop = c1.radio("품종", ["전체", "팽이", "새송이"], horizontal=True, key="sp_crop") if C.SHOW_SS else "팽이"
     years = sorted(S.일시.dt.year.unique(), reverse=True)
     yr = c2.selectbox("연도", years, index=0, key="sp_year")
     X = S[S.일시.dt.year == yr]
@@ -2049,7 +2080,7 @@ def page_spawn(ver):
     if X.empty:
         st.warning("해당 조건의 탱크 배치가 없습니다."); return
     k1, k2, k3, k4, k5, k6 = st.columns(6)
-    k1.metric("탱크 배치", f"{len(X)}개", f"팽이 {(X.품종=='팽이').sum()} · 새송이 {(X.품종=='새송이').sum()}", delta_color="off")
+    k1.metric("탱크 배치", f"{len(X)}개", f"팽이 {(X.품종=='팽이').sum()} · 새송이 {(X.품종=='새송이').sum()}" if C.SHOW_SS else "팽이", delta_color="off")
     k2.metric("계통(유래) 수", f"{X['유래'].nunique()}개")
     k3.metric("탱크 pH 평균", f(X.pH.mean(), 2), f"{X.pH.min():.2f}~{X.pH.max():.2f}" if X.pH.notna().any() else None, delta_color="off")
     k4.metric("액배양 일수", f(X.액배양일.mean(), 1, "일"), f"{X.액배양일.min():.0f}~{X.액배양일.max():.0f}" if X.액배양일.notna().any() else None, delta_color="off")
@@ -2190,7 +2221,7 @@ def page_spawn(ver):
         st.dataframe(pd.DataFrame(TANK_REF, columns=["경과", "구간", "살균솥 온도(℃)", "탱크 내부(℃)"]), hide_index=True, **_FULL)
         st.caption("탱크 안의 액체는 솥보다 훨씬 늦게 데워져 2차 유지 시작 후 약 60분이 지나야 118℃에 닿습니다. 그래서 액탱크 살균은 119℃에서 3시간 안팎 유지합니다.")
     st.caption("원본: 배양센터 '종균 관리 대장'(계대 이력 중 T- 행 = 액탱크 배치, 코드 예 PF24/T-260101-1,NO.10 = 팽이 24세대·2026-01-01 1번째·탱크 10), '배양실 작업 일지'(일별 접종 탱크·pH·비고). "
-               "모균 F = 플라스크, P = 플레이트. 새송이는 균긁기 시트에 탱크 번호가 없어 접종일로만 연결합니다.")
+               "모균 F = 플라스크, P = 플레이트." + (" 새송이는 균긁기 시트에 탱크 번호가 없어 접종일로만 연결합니다." if C.SHOW_SS else ""))
 
 
 # ───────────────────────── 페이지: 살균 ─────────────────────────
@@ -2392,12 +2423,14 @@ def page_retort(ver):
             st.info("배양소관리 균긁기 시트가 연결되면 살균일별 불량률이 나옵니다.")
         else:
             Z = RS.dropna(subset=["긁기불량률%"]).copy()
+            if not C.SHOW_SS and "품목" in Z:
+                Z = Z[Z["품목"] != "새송이"]
             if Z.empty:
                 st.info("아직 균긁기까지 끝난 살균 배치가 없습니다 (살균 후 약 4주 뒤 확인 가능).")
             else:
                 Z["중단여부"] = np.where(Z["중단"] > 0, "중단 있음", "정상")
                 k1, k2, k3, k4 = st.columns(4)
-                k1.metric("연결된 살균일", f"{len(Z)}일", f"팽이 {(Z.품목=='팽이').sum()} · 새송이 {(Z.품목=='새송이').sum()}", delta_color="off")
+                k1.metric("연결된 살균일", f"{len(Z)}일", f"팽이 {(Z.품목=='팽이').sum()} · 새송이 {(Z.품목=='새송이').sum()}" if C.SHOW_SS else "팽이", delta_color="off")
                 lo, hi = Z[Z.F0최소 < Z.F0최소.median()], Z[Z.F0최소 >= Z.F0최소.median()]
                 k2.metric("F0 낮은 절반 불량률", f(lo["긁기불량률%"].mean(), 2, "%"), f"F0 < {Z.F0최소.median():.0f}", delta_color="off")
                 k3.metric("F0 높은 절반 불량률", f(hi["긁기불량률%"].mean(), 2, "%"), f"F0 ≥ {Z.F0최소.median():.0f}", delta_color="off")
@@ -2438,7 +2471,7 @@ def page_retort(ver):
         else:
             DD = A.loads_daily(LD)
             c1, c2 = st.columns([1, 3])
-            crop_l = c1.radio("작물", ["팽이", "새송이", "전체"], horizontal=True, key="ld_crop")
+            crop_l = c1.radio("작물", ["팽이", "새송이", "전체"], horizontal=True, key="ld_crop") if C.SHOW_SS else "팽이"
             Y0 = DD if crop_l == "전체" else DD[DD.crop == crop_l]
             n_prog = int(Y0["진행중"].sum())
             Y = Y0[~Y0["진행중"]].dropna(subset=["긁기불량률%"]).copy()
@@ -2596,14 +2629,15 @@ def page_docs(ver, me=None):
                 with open(os.path.join(up_dir, u.name), "wb") as fh:
                     fh.write(u.getbuffer())
             st.success(f"{len(ups)}개 저장: {up_dir}"); st.rerun()
-    tabs = st.tabs(["🔎 마감 대조"] + list(C.DOC_SOURCES))
+    DOCS = {k: v for k, v in C.DOC_SOURCES.items() if C.SHOW_SS or "새송이" not in k}      # 새송이 숨김 (v1.55.0)
+    tabs = st.tabs(["🔎 마감 대조"] + list(DOCS))
     with tabs[0]:                                        # 월 마감보고 ↔ 앱 집계 (v1.52.0)
         try:
             from mushroom_app import page_close as PCL
             PCL.render(me)
         except Exception as e:
             st.error(f"마감 대조 화면을 만들지 못했습니다: {type(e).__name__}: {e}")
-    for tab, (label, paths) in zip(tabs[1:], C.DOC_SOURCES.items()):
+    for tab, (label, paths) in zip(tabs[1:], DOCS.items()):
         with tab:
             d = _doc_dir(paths)
             files = _doc_files(d, C.DOC_DEPTH)
@@ -2656,7 +2690,8 @@ def page_data(ver):
 - 종균 관리 대장·배양실 작업 일지: `{C.log_dir('cult_extra')}`
 - 수리 기록(기계수리.xlsx · 수리 완료 보고서.xls · 가습기 수리내역.xlsx): `{C.log_dir('kwon_ss')}` · `{C.log_dir('kwon_paengi')}`
 - 캐시: `{C.CACHE_DIR}`  (일지는 {C.LOG_MIN_YEAR}년 폴더부터 읽고, 백업·결산 폴더는 건너뜁니다)""")
-    for kind, label in (("paengi", "팽이 일지"), ("ss", "새송이 일지"), ("cult", "배양소관리"), ("ss_extra", "연우농원 요약파일")):
+    for kind, label in ((("paengi", "팽이 일지"), ("ss", "새송이 일지"), ("cult", "배양소관리"), ("ss_extra", "연우농원 요약파일")) if C.SHOW_SS
+                        else (("paengi", "팽이 일지(제1농장)"), ("ss", "제2농장 일지(새송이일지 폴더)"), ("cult", "배양소관리"))):
         if not os.path.isdir(C.LOG_SOURCES[kind][0]):
             st.warning(f"{label} 원본 폴더({C.LOG_SOURCES[kind][0]})에 접근할 수 없어 사본 폴더를 읽습니다. Z: 드라이브 연결을 확인하세요.")
     c1, c2, c3 = st.columns(3)
@@ -3166,7 +3201,8 @@ def main():
         key_ = set(auth.SUPER_ONLY) if auth.is_super(me) and not me.get("무인증") else set()
         page = st.radio("페이지", allowed, label_visibility="collapsed",
                         format_func=lambda p: f"{p} 🔑" if p in key_ else (f"{p} 🔒" if p in lock else p))
-        crop = st.radio("작물", ["팽이", "새송이"], horizontal=True) if page in ("배치 탐색기", "계절·월별 비교") else None
+        crop = ((st.radio("작물", list(C.CROPS), horizontal=True) if len(C.CROPS) > 1 else "팽이")
+                if page in ("배치 탐색기", "계절·월별 비교") else None)
         st.divider()
         if lock:
             st.caption("🔒 관리자에게만 보이는 메뉴" + (" · 🔑 최고관리자에게만" if key_ else ""))

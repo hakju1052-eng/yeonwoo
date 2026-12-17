@@ -8,6 +8,7 @@ import streamlit as st
 
 from mushroom_app import auth
 from mushroom_app import close_check as CC
+from mushroom_app import config as CF
 
 try:
     from packaging.version import Version as _V
@@ -78,6 +79,10 @@ def render(me=None):
     if D.empty:
         st.info("이 보고서에서 월별 표(입병·접종, 균긁기, 권지)를 찾지 못했습니다. 예전 양식일 수 있습니다."); return
     D = D[D["월"] <= m]
+    if not getattr(CF, "SHOW_SS", True):                 # 새송이 숨김 (v1.55.0) — 새송이 줄과 새송이 숫자가 든 검산 줄을 뺀다
+        if "작물" in D:
+            D = D[D["작물"] != "새송이"]
+        checks = [x for x in checks if "새송이" not in str(x[0]) + str(x[1])]
     cur = D[D["월"] == m]
 
     # ① 한눈에

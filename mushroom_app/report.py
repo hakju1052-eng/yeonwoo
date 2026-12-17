@@ -400,7 +400,12 @@ def build_weekly(week_end, pm, K, B, an, env, cycles, ph_daily=None, ss_daily=No
         wgt, wgp = (hw["병당중량"].mean() if "병당중량" in hw and len(hw) else np.nan), (hp["병당중량"].mean() if "병당중량" in hp and len(hp) else np.nan)
         _kpi(fig.add_subplot(gs[0, 0]), "팽이 생산량", _f(pk, 0, " kg"), dd(pk, ppk, " kg"))
         _kpi(fig.add_subplot(gs[0, 1]), "팽이 병당중량", _f(wgt, 1, " g"), dd(wgt, wgp, " g", 1))
-        _kpi(fig.add_subplot(gs[0, 2]), "새송이 생산량", _f(sk, 0, " kg"), dd(sk, spk, " kg"))
+        if getattr(C, "SHOW_SS", True):
+            _kpi(fig.add_subplot(gs[0, 2]), "새송이 생산량", _f(sk, 0, " kg"), dd(sk, spk, " kg"))
+        else:                                                   # 새송이 숨김(v1.55.0) — 그 자리에 팽이 입상 병수
+            ib = pw["입상병수"].sum() if len(pw) and "입상병수" in pw else np.nan
+            ibp = pp["입상병수"].sum() if len(pp) and "입상병수" in pp else np.nan
+            _kpi(fig.add_subplot(gs[0, 2]), "팽이 입상 병수", _f(ib, 0, " 병"), dd(ib, ibp, " 병"))
         _kpi(fig.add_subplot(gs[0, 3]), "팽이 균긁기 불량률", _f(rate(Pw), 2, " %"), dd(rate(Pw), rate(Pp), " %", 2))
         n_bad = int(((cw.get("구분", pd.Series(dtype=str)) == "이상") | (cw.get("중단횟수", pd.Series(dtype=float)) > 0)).sum()) if len(cw) else 0
         _kpi(fig.add_subplot(gs[1, 0]), "살균 사이클", f"{len(cw)} 회", f"확인 필요 {n_bad}회")
@@ -418,7 +423,8 @@ def build_weekly(week_end, pm, K, B, an, env, cycles, ph_daily=None, ss_daily=No
             h = hw[pd.to_datetime(hw["date"]) == d] if len(hw) else pd.DataFrame()
             r["병당중량"] = h["병당중량"].mean() if len(h) and "병당중량" in h else np.nan
             y = sw[pd.to_datetime(sw["date"]) == d] if len(sw) else pd.DataFrame()
-            r["새송이 생산kg"] = y["생산kg"].sum() if len(y) and "생산kg" in y else np.nan
+            if getattr(C, "SHOW_SS", True):
+                r["새송이 생산kg"] = y["생산kg"].sum() if len(y) and "생산kg" in y else np.nan
             c = cw[pd.to_datetime(cw["start"]).dt.normalize() == d] if len(cw) else pd.DataFrame()
             r["살균 회"] = len(c); r["F0 최소"] = c["F0"].min() if len(c) else np.nan
             a = aw[pd.to_datetime(aw["날짜"]) == d] if len(aw) else pd.DataFrame()
@@ -483,7 +489,7 @@ def _gather():
     except Exception:
         tanks = pd.DataFrame()
     stock = {}
-    for crop in ("팽이", "새송이"):
+    for crop in getattr(C, "CROPS", ("팽이", "새송이")):
         try:
             stock[crop] = A.stock_recon(crop)[0]
         except Exception:

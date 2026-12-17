@@ -1563,7 +1563,7 @@ def anomalies(env=None, days=14, ref_date=None):
             add("중간", "온도 추종오차", r.room, r.date, f"실측 {r.temp:.1f}°C vs 설정 {r.sp_temp:.1f}°C (오차 {r.track_err:.1f}°C)" + _span(g) + peak,
                 round(float(g.track_err.max()), 2))
     # 4. 새송이 설정값 미사용 (습도 설정 <50 또는 CO2 설정 >2500 인데 운전중)
-    x = w[(w.crop == "새송이") & (w.run > 0.5) & ((w.sp_hum < 50) | (w.sp_co2 > 2500)) & (~w.room.isin(C.EXCLUDE_ROOMS))]
+    x = w[(w.crop == "새송이") & (w.run > 0.5) & ((w.sp_hum < 50) | (w.sp_co2 > 2500)) & (~w.room.isin(C.EXCLUDE_ROOMS))] if getattr(C, "SHOW_SS", True) else w.iloc[0:0]
     for room, g in x.groupby("room"):
         add("중간", "설정값 미사용", room, g.date.max(), f"습도 설정 {g.sp_hum.mean():.0f}% / CO2 설정 {g.sp_co2.mean():.0f}ppm — 실측과 무관한 값 ({len(g)}일)")
     # 5. 팽이 발이실 억제 스케줄 이탈
@@ -2896,6 +2896,8 @@ def daily_checklist(date, days=7, src=None, today=None):
     L = src.get("loads")
     rows, expect, state = [], {}, {}
     for grp, item, ds, dcol, fn in CHECK_ITEMS:
+        if not getattr(C, "SHOW_SS", True) and ("새송이" in grp or "새송이" in item):
+            continue                                   # 새송이 재배 끝 — 화면에서 숨김 (v1.55.0)
         D = src.get(ds)
         rec = {"구분": grp, "항목": item}
         if D is None or D.empty or dcol not in D:

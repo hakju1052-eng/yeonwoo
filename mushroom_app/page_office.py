@@ -134,7 +134,7 @@ def _tab_sales(D):
     src = f"1~{sheet_last.month}월 경리 월별 표" + (f", {'·'.join(str(m) for m in prov)}월은 거래명세표·포장일지 잠정" if prov else "")
     st.markdown(f"**{Y}년 1~{last_m}월 누적** ({src}) · 전년 같은 기간과 비교")
     cols = st.columns(4)
-    for col, crop in zip(cols[:3], ["합계", "팽이", "새송이"]):
+    for col, crop in zip(cols[:3], ["합계", *C.CROPS]):          # 새송이는 C.SHOW_SS 일 때만 (v1.55.0)
         a = F[(F["연"] == Y) & (F["작물"] == crop)]["매출"].sum()
         b = prev[prev["작물"] == crop]["매출"].sum()
         col.metric(f"{crop} 매출", _eok(a), _delta(_pct(a, b)))
@@ -149,9 +149,11 @@ def _tab_sales(D):
         st.info(f"{o['연월']:%Y년 %m월} 진행 중 ({pd.Timestamp(o['마지막날']):%m/%d} 출고까지): 매출 {_eok(o['매출'])} · 물량 {o['물량kg']:,.0f}kg · {o['박스']:,.0f}박스"
                 + (f" — 시장 경락가가 아직 장부에 없는 {und:,.0f}박스는 0원으로 들어가 있습니다" if und else ""))
     X = M[M["작물"] != "합계"].copy()
+    if not C.SHOW_SS:
+        X = X[X["작물"] != "새송이"]
     X["연도"] = X["연"].astype(str)
     c1, c2 = st.columns(2)
-    for col, crop in zip((c1, c2), ("팽이", "새송이")):
+    for col, crop in zip((c1, c2), C.CROPS):
         Z = X[(X["작물"] == crop) & (X["연월"] < this_m)]          # 진행 중인 달은 그림에서 뺌
         base = alt.Chart(Z).encode(x=alt.X("월:O", title=None), color=alt.Color("연도:N", title=None, legend=alt.Legend(orient="top")))
         col.markdown(f"**{crop} 월 매출**")
@@ -237,7 +239,9 @@ def _tab_customers(D):
     last = S["연월"].max()
     c1, c2, c4, c3 = st.columns([1.2, 1, 1.4, 1.8])
     span = c1.selectbox("기간", ["최근 3개월", "최근 12개월", f"{last.year}년", "전체"], key="of_span")
-    crop = c2.radio("작물", ["전체", "팽이", "새송이"], horizontal=True, key="of_crop")
+    crop = c2.radio("작물", ["전체", "팽이", "새송이"], horizontal=True, key="of_crop") if C.SHOW_SS else "전체"
+    if not C.SHOW_SS:
+        S = S[S["작물"] != "새송이"]
     ent = c4.radio("법인", ["전체", "진성", "연우", "피어리스"], horizontal=True, key="of_ent") if "법인" in S else "전체"
     chs = c3.multiselect("판매 경로", ["도매시장", "직거래·납품", "온라인"], default=["도매시장", "직거래·납품", "온라인"], key="of_ch")
     d0 = {"최근 3개월": last - pd.DateOffset(months=2), "최근 12개월": last - pd.DateOffset(months=11), f"{last.year}년": pd.Timestamp(last.year, 1, 1)}.get(span, S["연월"].min())
@@ -274,7 +278,7 @@ def _tab_customers(D):
         color=alt.Color("채널:N", scale=CH_COLOR, legend=alt.Legend(orient="top", title=None)),
         tooltip=[alt.Tooltip("월표시:O", title="월"), "채널:N", alt.Tooltip("공급가액:Q", format=",.0f")]).properties(height=380), **_FULL)
     show = G.assign(첫거래=G["첫거래"].dt.strftime("%Y-%m-%d"), 마지막=G["마지막"].dt.strftime("%Y-%m-%d"))
-    st.dataframe(show[["거래처", "채널", "법인", "매출", "비중%", "팽이", "새송이", "건수", "첫거래", "마지막"]], hide_index=True, **_FULL, height=320,
+    st.dataframe(show[["거래처", "채널", "법인", "매출", "비중%", "팽이"] + (["새송이"] if C.SHOW_SS else []) + ["건수", "첫거래", "마지막"]], hide_index=True, **_FULL, height=320,
                  column_config={c: st.column_config.NumberColumn(format="localized") for c in ("매출", "팽이", "새송이", "건수")})
     st.markdown("**거래처 한 곳 자세히**")
     who = st.selectbox("거래처", G["거래처"].tolist(), key="of_who")
@@ -294,7 +298,7 @@ def _tab_customers(D):
 
 # ───────────────────────── 시장 단가 ─────────────────────────
 def _tab_market(D):
-    crop = st.radio("작물", ["팽이", "새송이"], horizontal=True, key="of_mcrop")
+    crop = st.radio("작물", list(C.CROPS), horizontal=True, key="of_mcrop") if len(C.CROPS) > 1 else "팽이"
     _market_daily(D, crop)
     st.divider()
     _market_yoy(D, crop)
@@ -730,7 +734,7 @@ def _tab_recon(D):
     months = sorted(U["월"].unique(), reverse=True)
     c1, c2, c4, c3 = st.columns([1.2, 1, 1.4, 1.6])
     pick = c1.selectbox("달", months, index=0, key="rc_month")
-    crop = c2.radio("작물", ["전체", "팽이", "새송이"], horizontal=True, key="rc_crop")
+    crop = c2.radio("작물", ["전체", "팽이", "새송이"], horizontal=True, key="rc_crop") if C.SHOW_SS else "팽이"
     ent = c4.radio("법인", ["전체", "진성", "연우", "피어리스"], horizontal=True, key="rc_ent") if "법인" in U else "전체"
     X = U[U["월"] == pick]
     if crop != "전체":

@@ -12,7 +12,7 @@ import pandas as pd
 from . import config as C
 
 GOOD, WARN, BAD, INFO, NA = "양호", "주의", "경고", "참고", "—"
-W_OPS, W_CULT, W_PACK, W_SS, W_EQ, W_RET, W_MGT = "팽이 재배", "배양실·종균", "포장실", "새송이·전환 재배사", "설비·전산", "입병·살균", "총무·경영"
+W_OPS, W_CULT, W_PACK, W_SS, W_EQ, W_RET, W_MGT = "팽이 재배", "배양실·종균", "포장실", ("새송이·전환 재배사" if C.SHOW_SS else "제2농장(전환 재배사)"), "설비·전산", "입병·살균", "총무·경영"
 
 
 def prev_month(month, n=1):
@@ -335,7 +335,7 @@ def diagnose(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=No
     # ───────── 접종 손실
     def s_inoc():
         thr = R.get("inoc_loss", 0.2)
-        for crop in ("팽이", "새송이"):
+        for crop in C.CROPS:
             k = f"접종손실({crop})"
             v = cmv.get(month, {}).get(k)
             if num(v) is None:
@@ -354,7 +354,7 @@ def diagnose(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=No
         switching = bool(sw_m)
         last_stock = getattr(C, "SS_LAST_STOCK", None)
         sec["ss"] = {"switch": sw_m, "new": sw_new, "last_stock": last_stock}
-        if r:
+        if r and C.SHOW_SS:
             kg, kgp = num(r.get("생산kg")), num(p.get("생산kg"))
             score("새송이 생산량", kg, kgp, y.get("생산kg"), hist(sm, "생산kg"), "hi", " kg", 0, status=INFO if switching else None, note="팽이 전환 중" if switching else "")
             if kg:
@@ -370,15 +370,17 @@ def diagnose(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=No
                             ex.append(f"{nm} {a:.1f}%({a-b:+.1f}p)")
                     find("bad" if st_y in (WARN, BAD) else "risk", "새송이", f"새송이 병당 수율 {g:.0f}g — 전월 {gp:.0f}g보다 {g-gp:+.0f}g. " + ", ".join(ex) + ".", 0.9)
         v = cmv.get(month, {}).get("균긁기불량(새송이)")
-        if num(v) is not None:
+        if num(v) is not None and C.SHOW_SS:
             score("새송이 균긁기 불량률", v, cmv.get(prev, {}).get("균긁기불량(새송이)"), cmv.get(py, {}).get("균긁기불량(새송이)"), cmh("균긁기불량(새송이)"), "lo", "%", 2, thr=R.get("scrape_bad_ss", 0.4))
         if switching:
             first = min(sw_m.values())
             kg, kgp = num(r.get("생산kg")) if r else None, num(p.get("생산kg")) if p else None
             t = f"새송이 재배사 {len(sw_m)}개 방이 팽이로 전환됨({md(first)}부터" + (f", 이달 {len(sw_new)}개" if sw_new else "") + ")."
-            if last_stock:
+            if not C.SHOW_SS:
+                t = f"제2농장(연우 재배사) {len(sw_m)}개 방에서 팽이 재배({md(first)}부터" + (f", 이달 새로 {len(sw_new)}개" if sw_new else "") + ")."
+            if last_stock and C.SHOW_SS:
                 t += f" 새송이 마지막 입상은 {md(last_stock)}."
-            if kg is not None and kgp:
+            if kg is not None and kgp and C.SHOW_SS:
                 t += f" 새송이 생산 {kg/1000:,.1f}톤(전월 {kgp/1000:,.1f}톤, {(kg-kgp)/kgp*100:+.0f}%)." if kg > 0 else f" 이달 새송이 생산 없음(전월 {kgp/1000:,.1f}톤)."
             find("risk", "작물 전환", t + " 전환 방은 방 크기·제어 조건이 본 생육실과 달라 초기 몇 주기는 방별 성적을 따로 봐야 함.", 1.0)
         P = X.get("ssp")
@@ -562,7 +564,7 @@ def diagnose(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=No
         S = X.get("sales")
         M = {}
         if S is not None and len(S):
-            for crop in ("팽이", "새송이"):
+            for crop in C.CROPS:
                 sc = S[S["작물"] == crop]
                 r, p, y = _row(sc, month), _row(sc, prev), _row(sc, py)
                 M[crop] = {"r": r, "p": p, "y": y, "tb": sc[sc["월"].astype(str).isin(last12 + [month])]}
@@ -623,7 +625,7 @@ def diagnose(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=No
                         act("대전 쪽 출하 물량을 서울 쪽·직거래로 돌릴 수 있는 한도 검토", f"대전 쪽 단가가 {gap:,.0f}원 낮음, 비중 {shr:.0f}%", W_MGT, "다음 달", 1.0, mny=True)
         if cost is not None and len(cost):
             cc = {}
-            for crop in ("팽이", "새송이"):
+            for crop in C.CROPS:
                 c1 = cost[(cost["월"] == month) & (cost["작물"] == crop)]; c0 = cost[(cost["월"] == prev) & (cost["작물"] == crop)]
                 cc[crop] = {"r": c1.iloc[0].to_dict() if len(c1) else {}, "p": c0.iloc[0].to_dict() if len(c0) else {}}
             M["cost"] = cc

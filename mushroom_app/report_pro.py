@@ -216,6 +216,19 @@ def build(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None,
     from . import report as RP0
     RP0._font()
     money = edition == "경영용"
+    if not C.SHOW_SS:                                    # 새송이 숨김 (v1.55.0) — 새송이 자료를 미리 걷어 낸다(제2농장 팽이는 그대로)
+        def _no_ss(df, col=None):
+            if df is None or not len(df):
+                return df
+            if col and col in df:
+                return df[df[col] != "새송이"]
+            txt = df.select_dtypes(include="object").astype(str).agg(" ".join, axis=1)
+            return df[~txt.str.contains("새송이", na=False)]
+        cost = _no_ss(cost, "작물"); an = _no_ss(an)
+        cm = cm[~cm["항목"].astype(str).str.contains("새송이")] if cm is not None and len(cm) and "항목" in cm else cm
+        B = B.iloc[0:0] if B is not None else B
+        sm = sm.iloc[0:0] if sm is not None else sm
+        stock = {k: v for k, v in (stock or {}).items() if k != "새송이"}
     X = dict(extra) if extra is not None else RD.gather_extra(money=money)
     D = RD.diagnose(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=cycles, tanks=tanks, stock=stock, extra=X, money=money, today=today)
     sec = D["sec"]
@@ -309,14 +322,19 @@ def build(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None,
         ax = fig.add_axes(R_(0.04, 0.10, 0.42, 0.30))
         if cm is not None and len(cm):
             pv = cm[cm.m.isin(last12)].pivot(index="m", columns="항목", values="비율%")
-            for col, color in zip([c for c in ("균긁기불량(팽이)", "권지불량(팽이)", "균긁기불량(새송이)") if c in pv], [BLUE, ORANGE, GREEN]):
+            for col, color in zip([c for c in ("균긁기불량(팽이)", "권지불량(팽이)") + (("균긁기불량(새송이)",) if C.SHOW_SS else ()) if c in pv], [BLUE, ORANGE, GREEN]):
                 ax.plot(pv.index, pv[col], marker="o", ms=3, label=col.replace("불량", " 불량"), color=color)
             ax.axhline(C.RULES.get("scrape_bad_paengi", 0.8), color=BLUE, ls=":", lw=0.8); ax.axhline(C.RULES.get("kwonji_bad", 1.0), color=ORANGE, ls=":", lw=0.8)
             ax.legend(fontsize=6.5, frameon=False); _style(ax, "불량률 (%) · 점선 = 기준", None); ax.tick_params(axis="x", labelrotation=45)
         else:
             _nodata(ax)
         ax = fig.add_axes(R_(0.56, 0.10, 0.42, 0.30))
-        _bars(ax, sm12["월"], sm12["생산kg"] / 1000, "새송이 월 생산량 (톤)", colors=hl(sm12["월"]), fmt_="{:,.0f}") if len(sm12) else _nodata(ax)
+        if C.SHOW_SS:
+            _bars(ax, sm12["월"], sm12["생산kg"] / 1000, "새송이 월 생산량 (톤)", colors=hl(sm12["월"]), fmt_="{:,.0f}") if len(sm12) else _nodata(ax)
+        elif len(pm12) and "제2농장kg" in pm12 and pd.to_numeric(pm12["제2농장kg"], errors="coerce").fillna(0).sum() > 0:
+            _bars(ax, pm12["월"], pd.to_numeric(pm12["제2농장kg"], errors="coerce").fillna(0) / 1000, "팽이 제2농장(연우) 월 생산량 (톤)", colors=hl(pm12["월"]), fmt_="{:,.1f}")
+        else:
+            _nodata(ax, "제2농장 팽이 생산 기록 없음")
         done(pdf, fig)
 
         # ══ 3. 팽이 생산·수율
@@ -419,29 +437,37 @@ def build(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None,
             fig.text(0.5, 0.5, "이달 권지 기록 없음", ha="center", color=GRAY)
         done(pdf, fig)
 
-        # ══ 6. 새송이·전환
+        # ══ 6. 새송이·전환 (새송이를 숨기면 제2농장 전환 방만 — v1.55.0)
         ss = sec.get("ss", {})
-        fig = new("새송이 · 팽이 전환 현황", "새송이는 작업일지 월 합계, 전환 방은 새송이 재배사에 팽이를 입상한 방(재배일보·작업일지)")
-        y = diag_box(fig, ("새송이", "작물 전환"))
-        R_ = area_of(y)
-        ax = fig.add_axes(R_(0.04, 0.66, 0.42, 0.27))
-        _bars(ax, sm12["월"], sm12["병당g"], "새송이 병당 수율 (g/병)", colors=[ORANGE if v == month else GREEN for v in sm12["월"]], fmt_="{:.0f}") if len(sm12) and sm12["병당g"].notna().any() else _nodata(ax)
-        ax = fig.add_axes(R_(0.56, 0.66, 0.42, 0.27))
-        if len(sm12):
-            for col, color in zip(("미니%", "파지%", "깎기%"), (BLUE, ORANGE, GOLD)):
-                if col in sm12:
-                    ax.plot(sm12["월"], sm12[col], marker="o", ms=3, color=color, label=col.replace("%", " 비중"))
-            ax.legend(fontsize=6.5, frameon=False, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.22)); _style(ax, "새송이 등급 구성 (%)"); ax.tick_params(axis="x", labelrotation=45)
+        if C.SHOW_SS:
+            fig = new("새송이 · 팽이 전환 현황", "새송이는 작업일지 월 합계, 전환 방은 새송이 재배사에 팽이를 입상한 방(재배일보·작업일지)")
+            y = diag_box(fig, ("새송이", "작물 전환"))
+            R_ = area_of(y)
+            ax = fig.add_axes(R_(0.04, 0.66, 0.42, 0.27))
+            _bars(ax, sm12["월"], sm12["병당g"], "새송이 병당 수율 (g/병)", colors=[ORANGE if v == month else GREEN for v in sm12["월"]], fmt_="{:.0f}") if len(sm12) and sm12["병당g"].notna().any() else _nodata(ax)
+            ax = fig.add_axes(R_(0.56, 0.66, 0.42, 0.27))
+            if len(sm12):
+                for col, color in zip(("미니%", "파지%", "깎기%"), (BLUE, ORANGE, GOLD)):
+                    if col in sm12:
+                        ax.plot(sm12["월"], sm12[col], marker="o", ms=3, color=color, label=col.replace("%", " 비중"))
+                ax.legend(fontsize=6.5, frameon=False, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.22)); _style(ax, "새송이 등급 구성 (%)"); ax.tick_params(axis="x", labelrotation=45)
+            else:
+                _nodata(ax)
         else:
-            _nodata(ax)
+            fig = new("제2농장(연우 재배사) 팽이", "옛 새송이 재배사에 팽이를 입상한 방 — 재배일보·작업일지")
+            y = diag_box(fig, ("작물 전환",))
+            R_ = area_of(y)
         P = ss.get("rooms")
-        fig.text(0.05, R_(0, 0.585, 1, 0)[1], "팽이 전환 방 — 입상 이력과 균긁기 불량률", fontsize=9.5, weight="bold", va="center")
-        ax = fig.add_axes(R_(0.0, 0.0, 1.0, 0.56))
+        h_ = 0.56 if C.SHOW_SS else 0.90
+        fig.text(0.05, R_(0, h_ + 0.025, 1, 0)[1], "팽이 전환 방 — 입상 이력과 균긁기 불량률", fontsize=9.5, weight="bold", va="center")
+        ax = fig.add_axes(R_(0.0, 0.0, 1.0, h_))
         if P is not None and len(P):
-            t = P.sort_values("입상일", ascending=False)[["방", "입상일", "병수", "접종일", "긁기불량", "불량률%", "출처"]].head(24)
+            t = P.sort_values("입상일", ascending=False)[["방", "입상일", "병수", "접종일", "긁기불량", "불량률%", "출처"]].head(24 if C.SHOW_SS else 40)
+            if not C.SHOW_SS:
+                t = t.assign(출처=t["출처"].astype(str).str.replace("새송이 일지", "작업일지"))
             thr = C.RULES.get("scrape_bad_paengi", 0.8)
             pc = {(i, "불량률%"): ST_COLOR[BAD if v > thr * 2 else WARN] for i, v in enumerate(pd.to_numeric(t["불량률%"], errors="coerce")) if pd.notna(v) and v > thr}
-            _tbl(ax, _fm(t, {"병수": 0, "긁기불량": 0, "불량률%": 2}).rename(columns={"긁기불량": "균긁기 불량(병)"}), col_w=[0.08, 0.10, 0.12, 0.10, 0.14, 0.10, 0.36], font=7.2, max_rows=24, colors=pc)
+            _tbl(ax, _fm(t, {"병수": 0, "긁기불량": 0, "불량률%": 2}).rename(columns={"긁기불량": "균긁기 불량(병)"}), col_w=[0.08, 0.10, 0.12, 0.10, 0.14, 0.10, 0.36], font=7.2, max_rows=24 if C.SHOW_SS else 40, colors=pc)
         else:
             _nodata(ax, "전환 방 없음")
         done(pdf, fig)
@@ -528,6 +554,8 @@ def build(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None,
         if env is not None and len(env):
             e = env[(env.date.dt.strftime("%Y-%m") == month) & (env.run > 0.5)]
             if len(e):
+                if not C.SHOW_SS and "crop" in e:
+                    e = e[e["crop"] != "새송이"]
                 g = e.groupby("crop").agg(방수=("room", "nunique"), 평균온도=("temp", "mean"), 평균습도=("hum", "mean"), 평균CO2=("co2", "mean"), 냉방가동률=("cool", "mean"), 추종오차=("track_err", "mean")).reset_index().rename(columns={"crop": "작물"})
                 g["냉방가동률"] = g["냉방가동률"] * 100
                 fig.text(0.05, R_(0, 0.135, 1, 0)[1], "운전 중인 방의 이달 평균 환경", fontsize=9.5, weight="bold", va="center")
@@ -576,7 +604,7 @@ def build(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None,
         if tanks is not None and len(tanks):
             tk = tanks[pd.to_datetime(tanks["일시"]).dt.strftime("%Y-%m") == month]
             if len(tk):
-                fig = new("부록 B. 이달 제조 탱크", f"탱크 {len(tk)}개 (팽이 {(tk['품종'] == '팽이').sum()} · 새송이 {(tk['품종'] == '새송이').sum()}) · pH 평균 {fmt(tk['pH'].mean(), 2)} · 액배양 {fmt(tk['액배양일'].mean())}일")
+                fig = new("부록 B. 이달 제조 탱크", f"탱크 {len(tk)}개" + (f" (팽이 {(tk['품종'] == '팽이').sum()} · 새송이 {(tk['품종'] == '새송이').sum()})" if C.SHOW_SS else "") + f" · pH 평균 {fmt(tk['pH'].mean(), 2)} · 액배양 {fmt(tk['액배양일'].mean())}일")
                 t = tk.sort_values("일시")[["일시", "품종", "탱크NO", "코드", "세대", "pH", "접종일", "액배양일", "살균후대기일", "살균F0", "긁기불량률%", "병당중량"]]
                 _tbl(fig.add_axes([0.05, 0.06, 0.90, 0.86]), _fm(t.rename(columns={"일시": "제조", "탱크NO": "탱크", "살균F0": "F0", "살균후대기일": "대기(일)", "긁기불량률%": "긁기불량%"}),
                                                               {"pH": 2, "탱크": 0, "세대": 0, "액배양일": 0, "대기(일)": 0, "긁기불량%": 2}), font=6.8, max_rows=40)
@@ -617,7 +645,7 @@ def build(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None,
                 ax = fig.add_axes([0.08, 0.655, 0.86, 0.225])
                 comp = ["원재료비", "연료비", "배양전기", "생육전기"]; colors_ = [BLUE, ORANGE, GOLD, GREEN]
                 xs = sorted(c12["월"].unique()); w = 0.38
-                for ci, crop in enumerate(("팽이", "새송이")):
+                for ci, crop in enumerate(C.CROPS):
                     sub_ = c12[c12["작물"] == crop].set_index("월").reindex(xs)
                     bottom = np.zeros(len(xs))
                     for k_, col in zip(comp, colors_):
@@ -629,7 +657,7 @@ def build(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None,
                             ax.text(i + (ci - 0.5) * w, v, f"{v:.0f}", ha="center", va="bottom", fontsize=6)
                 ax.set_xticks(np.arange(len(xs))); ax.set_xticklabels(xs, rotation=45, fontsize=7)
                 ax.legend(fontsize=7, ncol=4, loc="upper left", frameon=False)
-                _style(ax, "작물별 병당 원가 구성 (진한 색 팽이, 연한 색 새송이)", "원/병")
+                _style(ax, "작물별 병당 원가 구성 (진한 색 팽이, 연한 색 새송이)" if C.SHOW_SS else "팽이 병당 원가 구성", "원/병")
                 tbm = mp.get("tb")
                 ax = fig.add_axes([0.08, 0.415, 0.86, 0.175])
                 if tbm is not None and len(tbm) and tbm["병당매출"].notna().any():
@@ -665,7 +693,7 @@ def build(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None,
         basis = [
             (GRAY, "판정 — 기준이 있는 지표(불량률·손실률): 기준 이내 = 양호, 기준의 2배 이내 = 주의, 그 밖 = 경고."),
             (GRAY, "판정 — 기준이 없는 지표(생산량·중량·QC·등급 비중): 직전 12개월 평균에서 나쁜 쪽으로 표준편차의 1.5배 넘게 벗어나면 주의, 2배 넘게 벗어나면 경고. 계절을 타는 지표는 전년 같은 달보다 5% 넘게 낮으면 주의."),
-            (GRAY, f"기준값 — 팽이 균긁기 불량률 {Rl.get('scrape_bad_paengi', 0.8)}%, 새송이 균긁기 불량률 {Rl.get('scrape_bad_ss', 0.4)}%, 권지 LOSS율 {Rl.get('kwonji_bad', 1.0)}%, 접종 손실률 {Rl.get('inoc_loss', 0.2)}% (이상 감시 메뉴와 같은 값)."),
+            (GRAY, f"기준값 — 팽이 균긁기 불량률 {Rl.get('scrape_bad_paengi', 0.8)}%, " + (f"새송이 균긁기 불량률 {Rl.get('scrape_bad_ss', 0.4)}%, " if C.SHOW_SS else "") + f"권지 LOSS율 {Rl.get('kwonji_bad', 1.0)}%, 접종 손실률 {Rl.get('inoc_loss', 0.2)}% (이상 감시 메뉴와 같은 값)."),
             (GRAY, "팽이 일평균 생산량 = 월 생산량 ÷ 생산일. 생산량 증감 분해 = (수확 병수 변화 × 전월 병당 수확량) + (이달 병수 × 병당 수확량 변화), 병당 수확량 = 생산량 ÷ 입상 병수."),
             (GRAY, f"균긁기 '높은 작업' = 불량률이 기준의 {Rl.get('scrape_high_mult', 2.5)}배 초과. 탱크별 불량률은 탱크 칸에 적힌 번호 기준이며, 두 탱크를 함께 쓴 날은 두 탱크 모두에 넣어 셈(단독 = 한 탱크만 쓴 날)."),
             (GRAY, "권지 LOSS의 '배양 단계 오염 배치' = 같은 배치의 균긁기 불량률이 기준의 2.5배를 넘고 권지 LOSS율도 기준을 넘은 배치."),
@@ -691,13 +719,13 @@ def build(month, pm, sm, cm, cost, K, B, an, env, tank, cycles=None, tanks=None,
         pd.DataFrame([{"구분": {"bad": "문제", "risk": "위험·주의", "good": "잘된 점"}[f["kind"]], "분야": f["area"], "내용": f["text"]} for f in D["find"]]).to_excel(xw, sheet_name="진단", index=False)
         pd.DataFrame([{"순위": i + 1, "과제": a["과제"], "근거": a["근거"], "담당": a["담당"], "기한": a["기한"]} for i, a in enumerate(D["act"])]).to_excel(xw, sheet_name="다음 달 과제", index=False)
         an_m = an[pd.to_datetime(an["날짜"]).dt.strftime("%Y-%m") == month] if an is not None and len(an) else None
-        sheets = [("팽이 월별", pm), ("새송이 월별", sm), ("배양 손실률", cm), ("균긁기 이달", (sec.get("scr") or {}).get("rows")), ("균긁기 탱크별", (sec.get("scr") or {}).get("tanks")),
+        sheets = [("팽이 월별", pm), ("새송이 월별", sm if C.SHOW_SS else None), ("배양 손실률", cm), ("균긁기 이달", (sec.get("scr") or {}).get("rows")), ("균긁기 탱크별", (sec.get("scr") or {}).get("tanks")),
                   ("권지 이달", (sec.get("kwj") or {}).get("rows")), ("전환 방", (sec.get("ss") or {}).get("rooms")), ("탱크 순위", tank.reset_index() if tank is not None and len(tank) else None),
-                  ("이상 항목", an_m), ("수리 이달", (sec.get("rep") or {}).get("rm")), ("팽이 배치", K[K["완결"]] if K is not None and len(K) else None), ("새송이 배치", B[B["완결"]] if B is not None and len(B) else None),
+                  ("이상 항목", an_m), ("수리 이달", (sec.get("rep") or {}).get("rm")), ("팽이 배치", K[K["완결"]] if K is not None and len(K) else None), ("새송이 배치", B[B["완결"]] if C.SHOW_SS and B is not None and len(B) else None),
                   ("살균 사이클", cycles), ("액탱크", tanks)]
         if money:
             sheets += [("원가", cost), ("매출 팽이", (sec.get("money", {}).get("팽이") or {}).get("tb")), ("시장별 단가", (sec.get("money", {}).get("fax") or {}).get("mk")),
-                       ("재고 팽이", (stock or {}).get("팽이")), ("재고 새송이", (stock or {}).get("새송이"))]
+                       ("재고 팽이", (stock or {}).get("팽이")), ("재고 새송이", (stock or {}).get("새송이") if C.SHOW_SS else None)]
         for name, df in sheets:
             if df is None or len(df) == 0:
                 continue

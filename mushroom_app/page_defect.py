@@ -270,5 +270,5 @@ def render(ver=None):
         for k in kinds:
             st.subheader(k)
             _year_heat(data[k][1], k, _th(k), ms)
-    st.caption("균긁기 불량률 = 불량 ÷ 배양출고, 권지 LOSS율 = LOSS ÷ 작업수량. 12월부터 '재배사 3-5'처럼 적힌 줄은 새송이 재배사로 들어간 팽이입니다. "
+    st.caption("균긁기 불량률 = 불량 ÷ 배양출고, 권지 LOSS율 = LOSS ÷ 작업수량. 12월부터 '재배사 3-5'처럼 적힌 줄은 제2농장(연우 재배사)에 들어간 팽이입니다. "
                "두 문서의 숫자가 1~2병 다른 날이 있습니다(예: 12/5 균긁기 92병·94병). 기준은 이상 감시의 주간 기준과 같습니다(config.RULES).")
