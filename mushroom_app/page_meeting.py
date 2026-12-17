@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """'주간회의록' (업무일지 메뉴 안의 탭, 관리자 전용 — v1.45.0).
 
-원본: Z:\\김세영\\2026년주간회의\\YYYY-MM-DD주간회의록.pdf  →  mirror_nas.bat 5g 가 unifarm\\기타일지\\주간회의 로 복사.
+원본: Z:\\김세영\\주간회의록\\2026년 회의록\\YYYY-MM-DD주간회의록.pdf (12/9 전에는 Z:\\김세영\\2026년주간회의)  →  mirror_nas.bat 5g 가 unifarm\\기타일지\\주간회의 로 복사.
 판독: 회의록 PDF 는 글자가 든 것과 스캔본이 섞여 있어, 팩스·톡방 사진처럼 매일 08:20·14:20 판독 때 새 파일을 읽어
       app_cache\\meeting\\index.json 에 부서별 줄로 넣는다 (파일 이름 → {d, time, attend, sections, plan, size, …}).
       앱은 이 색인과 원본 PDF 만 본다 (PC 에 PDF 읽는 프로그램이 따로 필요 없다).
@@ -214,7 +214,7 @@ def render_tab(key="mt"):
     D = load()
     M, P = D["meetings"], D["pending"]
     st.markdown(CSS, unsafe_allow_html=True)
-    st.caption("Z:\\김세영\\2026년주간회의 의 회의록 PDF 를 부서별 줄로 옮겨 놓았습니다. 새 회의록은 매일 09:00·15:00 갱신 때 복사되고 08:20·14:20 판독 때 읽습니다. "
+    st.caption("Z:\\김세영\\주간회의록\\2026년 회의록 의 회의록 PDF 를 부서별 줄로 옮겨 놓았습니다. 새 회의록은 매일 09:00·15:00 갱신 때 복사되고 08:20·14:20 판독 때 읽습니다. "
                "직원이 아닌 사람 이름은 소속으로, 직원 개인 사유는 '인원 변동'으로만 옮겼습니다 — 원문은 회의마다 아래 '원본 PDF'.")
     if not M and not P:
         st.info(f"아직 회의록이 없습니다. 사본 폴더: `{folder()}`")
