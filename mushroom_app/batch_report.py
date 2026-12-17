@@ -988,7 +988,7 @@ def compose(doc, G):
                 doc.note("이 시간대 냉각실 기록에 뜨거운 솥이 들어온 흔적(온도 급상승)이 없습니다 — 다른 방을 썼거나 기록이 비어 있음")
             for room, mo in morning.items():
                 mt, spv = mo["아침"], mo["설정"]
-                if mo["과냉"]:
+                if mo["과냉"] and A.COOL_UNDER_ALERT:
                     iss_cool.append(("이슈", f"{room}: 설정 {spv:.0f}℃보다 {A.COOL_UNDER:.0f}℃ 넘게 낮은 시간 {mo['과냉분'] // 60}시간 {mo['과냉분'] % 60:02d}분 "
                                            f"(최저 {mo['최저']:.1f}℃ {mo['최저시각']:%d일 %H:%M}). 과냉."))
                 elif pd.notna(mt) and pd.notna(spv) and mt - spv > 3:
@@ -1002,7 +1002,8 @@ def compose(doc, G):
     doc.issues(iss + _repair_notes(G, "냉각")); all_issues += [("냉각", s_) for _, s_ in iss]
     if CL:
         doc.text(f"냉각실은 방 배정 기록이 없어 두 방을 함께 보입니다. '평소'는 같은 방·같은 솥수·최고온도가 비슷한(±6℃) 최근 90일 입고분의 중앙값. "
-                 f"느림 = 평소의 {A.COOL_SLOW_RATIO:g}배 이상이면서 {A.COOL_SLOW_ADD:g}분 넘게 늦은 경우. 과냉 = 설정보다 {A.COOL_UNDER:g}℃ 넘게 낮은 시간이 {A.COOL_UNDER_MIN}분 이상.", fs=7.5, color=GRAY)
+                 f"느림 = 평소의 {A.COOL_SLOW_RATIO:g}배 이상이면서 {A.COOL_SLOW_ADD:g}분 넘게 늦은 경우."
+                 + (f" 과냉 = 설정보다 {A.COOL_UNDER:g}℃ 넘게 낮은 시간이 {A.COOL_UNDER_MIN}분 이상." if A.COOL_UNDER_ALERT else " 과냉은 표시하지 않음(냉각실은 SYSNET 이 따로 제어)."), fs=7.5, color=GRAY)
     else:
         doc.text("냉각실은 방 배정 기록이 없어 냉각1실·냉각실2를 함께 보입니다. 값은 하루 집계라 입고일에는 입고 전 낮 시간이, 접종일에는 접종 뒤 오후(다음 솥 입고)가 섞여 있습니다 — "
              "입고일 '최고'가 뜨거운 솥이 들어온 온도, 접종일 '최저'가 접종 아침 온도에 가깝습니다. 저녁 입고 → 아침 접종 구간의 시간별 곡선은 아직 없습니다.", fs=7.5, color=GRAY)

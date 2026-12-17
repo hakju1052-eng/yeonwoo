@@ -288,6 +288,9 @@ def load_retort_day(ver, unit, d):
     return etl_retort.load_day(unit, d)
 
 
+OVERVIEW_DAYS = 7   # 개요의 이상 항목 기간 (14일 → 7일, v1.54.2 학주님)
+
+
 @st.cache_data(max_entries=12, show_spinner="이상 항목 찾는 중…")
 def load_anomalies(ver, days):
     return A.anomalies(load_env(ver), days=days)
@@ -424,13 +427,13 @@ def page_overview(ver):
     last = env.date.max()
     K, PE = load_paengi(ver); B, SE = load_ss(ver)
     pm, sm, cm = load_monthly(ver)
-    an = load_anomalies(ver, 14)
+    an = load_anomalies(ver, OVERVIEW_DAYS)
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("환경 데이터 최신", last.strftime("%m/%d")); c1.caption(f"{env.room.nunique()}개 방")
     c2.metric("팽이 배치(완결)", f"{int(K['완결'].sum()) if not K.empty else 0}"); c2.caption(f"전체 {len(K)}")
     c3.metric("새송이 배치(완결)", f"{int(B['완결'].sum()) if not B.empty else 0}"); c3.caption(f"전체 {len(B)}")
     hi = int((an["심각도"] == "높음").sum()) if not an.empty else 0
-    c4.metric("이상 항목(14일)", f"{len(an)}", f"높음 {hi}", delta_color="inverse")
+    c4.metric(f"이상 항목({OVERVIEW_DAYS}일)", f"{len(an)}", f"높음 {hi}", delta_color="inverse")
     if not pm.empty and "병당중량" in pm:
         r = pm.dropna(subset=["병당중량"]).iloc[-1]
         qc = r.get("QC(서식B)", np.nan) if pd.notna(r.get("QC(서식B)", np.nan)) else r.get("QC(서식A)", np.nan)
@@ -454,7 +457,7 @@ def page_overview(ver):
                 pv = cm.pivot(index="m", columns="항목", values="비율%").round(2)
                 st.dataframe(pv.tail(12).iloc[::-1], **_FULL)
     with right:
-        st.subheader("최근 14일 이상 항목")
+        st.subheader(f"최근 {OVERVIEW_DAYS}일 이상 항목")
         (rtab,) = st.tabs(["심각도·분류별 건수"])          # 왼쪽 탭과 같은 높이에서 표가 시작되도록 탭으로 감싼다
         with rtab:
             if an.empty:
@@ -929,7 +932,7 @@ def page_anomalies(ver):
 - **배양실**: 습도 {R['cult_hum']}% 초과, 또는 설정과 온도가 {R['cult_temp_c']:g}°C 넘게 차이 나는 날이 최근 {R['cult_days']}일 이상 (배양실2는 평소 1.3°C 낮게 운전)
 - **입상 병수**: 새송이 방당 병수가 같은 동(A~D) 최근 120일 중앙값에서 ±{R['ss_bottles_tol']:.0%} 넘게 벗어남 (동마다 방 크기가 다름)
 - **접종 배지온도**: 종합관리의 솥별 접종온도가 {R['inoc_temp_low']:g}\\~{R['inoc_temp_high']:g}℃ 밖이면 중간, {R['inoc_temp_low_hi']:g}℃ 미만·{R['inoc_temp_high_hi']:g}℃ 초과면 높음 (2026년 실측 중앙 14.5℃). 접종일·작물별 한 줄에 순번과 온도를 적습니다 — 과냉(너무 차가움)·덜 식음(너무 뜨거움)
-- **냉각 느림·과냉**: 평소(같은 방·같은 솥수)의 {R['cool_slow_ratio']:g}배 이상이면서 {R['cool_slow_add_min']}분 넘게 늦게 식음 / 설정보다 {R['overcool_c']:g}℃ 넘게 낮은 시간이 하루 {R['overcool_min']}분 이상. 냉각실은 자체 시스템이 제어하고 uni-farm 센서는 모니터링용이라 과냉은 **낮음**(참고)으로만 표시
+- **냉각 느림**: 평소(같은 방·같은 솥수)의 {R['cool_slow_ratio']:g}배 이상이면서 {R['cool_slow_add_min']}분 넘게 늦게 식음. 냉각실 과냉(설정보다 {R['overcool_c']:g}℃ 넘게 낮음)은 {'**낮음**(참고)으로 표시' if R.get('overcool_alert') else '표시하지 않음 — 냉각실은 SYSNET 이 따로 제어하고 uni-farm 센서는 모니터링용(SYSNET 연결 뒤 다시 검토)'}
 - 감시 제외 방: {', '.join(sorted(C.MONITOR_EXCLUDE))} (창고 등 재배와 무관한 용도)
 - **최근 수리**: 같은 방의 수리 기록(기계수리.xlsx) 중 그 날짜 앞뒤 30일 안의 것. 고친 날 전부터 문제가 있었을 수 있어 뒤쪽도 봅니다. 배양 불량률 줄('배양실')은 배양실1·2를 함께 봅니다.
 """)
@@ -1652,7 +1655,7 @@ def page_checklist(ver):
     stale = [k for k, v in lastlog.items() if v is None or (first - v).days >= 3]
     k3.metric("3일 이상 기록 없는 항목", f"{len(stale)}개", ", ".join(stale[:3]) + (" 외" if len(stale) > 3 else "") if stale else "없음", delta_color="inverse" if stale else "off")
 
-    # 공정 경고: 접종 배지온도 · 냉각 느림 · 냉각실 과냉 · 살균 지연
+    # 공정 경고: 접종 배지온도 · 냉각 느림 · 살균 지연 (냉각실 과냉은 v1.54.2 부터 기본 꺼짐 — RULES overcool_alert)
     PA = load_process_alerts(ver, str(dates[-1].date()), str(first.date()))
     st.subheader(f"공정 경고 (최근 {days}일)")
     # 솥 단위 기록이 끊겨 있으면 접종 배지온도·살균 지연은 '없음'이 아니라 '판정 못 함'이다 (v1.41.0)
@@ -1669,9 +1672,9 @@ def page_checklist(ver):
         Vp = PA.copy(); Vp["날짜"] = pd.to_datetime(Vp["날짜"]).dt.strftime("%m/%d"); Vp["심각도"] = Vp["심각도"].map(lambda x: SEV.get(x, "") + " " + x)
         st.dataframe(Vp[["날짜", "심각도", "분류", "방", "내용"]], hide_index=True, **_FULL, height=60 + 35 * min(len(Vp), 12))
     elif loads_cut:
-        st.info(f"최근 {days}일 냉각 느림·과냉 없음 (접종 배지온도·살균 지연은 솥 단위 기록이 없어 확인 못 함)")
+        st.info(f"최근 {days}일 냉각 느림 없음 (접종 배지온도·살균 지연은 솥 단위 기록이 없어 확인 못 함)")
     else:
-        st.success(f"최근 {days}일 접종 배지온도·냉각 느림·과냉·살균 지연 없음"
+        st.success(f"최근 {days}일 접종 배지온도·냉각 느림·살균 지연 없음"
                    + (f" — 솥 단위 기록은 {LS['입병']:%m/%d} 입병분까지" if LS.get("입병") is not None else ""))
 
     # 입상해 키우는 중인데 유니팜 자료가 안 들어오는 방 (v1.46.0) — 전환 방(새송이 재배사로 옮긴 팽이)

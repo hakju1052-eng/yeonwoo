@@ -3275,6 +3275,7 @@ COOL_HOT = 22.0
 COOL_RISE = 8.0
 COOL_UNDER = C.RULES.get("overcool_c", 3.0)               # 설정보다 이만큼 낮으면 과냉
 COOL_UNDER_MIN = int(C.RULES.get("overcool_min", 30))     # 과냉이 하루(또는 냉각 창) 이 분 이상이면 경고
+COOL_UNDER_ALERT = bool(C.RULES.get("overcool_alert", False))  # 과냉을 경고로 낼지 (v1.54.2 끔 — 냉각실은 SYSNET 제어)
 COOL_SLOW_RATIO = C.RULES.get("cool_slow_ratio", 1.3)     # 냉각 느림: 평소의 이 배이면서
 COOL_SLOW_ADD = C.RULES.get("cool_slow_add_min", 60)      #           평소보다 이 분 넘게 더 걸릴 때
 
@@ -3412,7 +3413,7 @@ def sterilization_delays(P, L=None, CY=None):
 
 
 def process_alerts(d1, d2, E=None, L=None):
-    """냉각·살균·접종 공정 경고 (d1~d2 날짜, 양끝 포함): 냉각 느림 / 냉각실 과냉(낮음) / 살균 지연(입병 끝→살균 시작, 승온 늦음) / 접종 배지온도.
+    """냉각·살균·접종 공정 경고 (d1~d2 날짜, 양끝 포함): 냉각 느림 / 냉각실 과냉(낮음, v1.54.2 부터 기본 꺼짐) / 살균 지연(입병 끝→살균 시작, 승온 늦음) / 접종 배지온도.
     반환 DataFrame [날짜, 분류, 방, 내용, 값, 심각도]"""
     d1, d2 = pd.Timestamp(d1).normalize(), pd.Timestamp(d2).normalize()
     out = []
@@ -3430,7 +3431,8 @@ def process_alerts(d1, d2, E=None, L=None):
                             "내용": f"{r['시작']:%H:%M} 입고분이 기록 안에서 20℃ 아래로 내려오지 않음", "값": None})
         Mw = M[(M.ts >= d1) & (M.ts < d2 + pd.Timedelta(days=1))].copy()
         Mw["sp"] = Mw.groupby("room")["sp_temp"].ffill()
-        u = Mw[Mw["temp"] < Mw["sp"] - COOL_UNDER]
+        # 냉각실은 SYSNET 이 따로 제어 — uni-farm 센서 기준 과냉은 자주 떠 헷갈려 끔 (v1.54.2, config RULES overcool_alert)
+        u = Mw[Mw["temp"] < Mw["sp"] - COOL_UNDER] if COOL_UNDER_ALERT else Mw.iloc[0:0]
         for (room, d), g in u.groupby(["room", u.ts.dt.normalize()]):
             if len(g) >= COOL_UNDER_MIN:
                 i = g["temp"].idxmin()
