@@ -365,6 +365,23 @@ def _still_there(win32gui, win32con, edit, body):
     return bool(now) and (now == key or key[:12] in now)
 
 
+def _screen_locked():
+    """윈도우 화면이 잠겨 있나 (v1.56.5). True/False, 알 수 없으면 None.
+    잠겨 있으면 입력 화면을 바꿀 수 없다(SwitchDesktop 실패) — 그때는 실제 키를 누를 수 없어 카톡을 보낼 방법이 없다."""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        h = u.OpenInputDesktop(0, False, 0x0100)          # DESKTOP_SWITCHDESKTOP
+        if not h:
+            return True
+        try:
+            return not bool(u.SwitchDesktop(h))
+        finally:
+            u.CloseDesktop(h)
+    except Exception:
+        return None
+
+
 def _enter_attached(win32gui, win32con, hwnd, edit):
     """방법 2: 창을 '활성'으로 알리고 입력 스레드를 붙인 뒤, 스캔 코드가 든 Enter 를 보낸다(그냥 보낸 Enter 를 무시하는 카톡 버전용)."""
     import ctypes, win32api, win32process
@@ -526,7 +543,9 @@ def send_pc(room, text, retry=2):
         import ctypes
         u = ctypes.windll.user32
         back = win32gui.GetForegroundWindow()
-        if _focus_room(win32gui, win32con, hwnd, edit):
+        if _screen_locked() is True:
+            why.append("3) 윈도우 화면이 잠겨 있어 실제 키를 누를 수 없음(잠금을 풀어 두어야 보낼 수 있음)")
+        elif _focus_room(win32gui, win32con, hwnd, edit):
             try:
                 _key(u, win32con, win32con.VK_RETURN)
                 if sent():
@@ -546,7 +565,7 @@ def send_pc(room, text, retry=2):
                 except Exception:
                     pass
         else:
-            why.append("3) 채팅방 창을 맨 앞으로 가져오지 못함(화면이 잠겼거나 다른 창이 막음)")
+            why.append("3) 채팅방 창을 맨 앞으로 가져오지 못함(다른 창이 막음)")
     except Exception as e:
         why.append(f"3·4) {type(e).__name__}: {str(e)[:80]}")
     try:
@@ -576,6 +595,8 @@ def diagnose(room):
                      sid.value == con))
     except Exception as e:
         rows.append(("앱이 도는 자리", f"확인 못 함: {type(e).__name__}", True))
+    lk = _screen_locked()
+    rows.append(("화면 잠금", "잠겨 있음 — 이 상태에서는 보낼 수 없습니다(실제 키를 누를 수 없음)" if lk else "확인 못 함" if lk is None else "풀려 있음", lk is not True))
     W = _windows(win32gui)
     rows.append(("보이는 창", f"{len(W)}개", len(W) > 0))
     eva = [(h, t) for h, t, c in W if c.startswith("EVA_")]
