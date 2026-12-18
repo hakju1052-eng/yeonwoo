@@ -335,8 +335,131 @@ def _open_room(win32gui, win32con, room, wait=6.0):
     return 0
 
 
+def _box_len(win32gui, win32con, edit):
+    return win32gui.SendMessage(edit, win32con.WM_GETTEXTLENGTH, 0, 0)
+
+
+def _enter_attached(win32gui, win32con, hwnd, edit):
+    """방법 2: 창을 '활성'으로 알리고 입력 스레드를 붙인 뒤, 스캔 코드가 든 Enter 를 보낸다(그냥 보낸 Enter 를 무시하는 카톡 버전용)."""
+    import ctypes, win32api, win32process
+    u = ctypes.windll.user32
+    lp = (u.MapVirtualKeyW(win32con.VK_RETURN, 0) << 16) | 1
+    tid = win32process.GetWindowThreadProcessId(edit)[0]
+    cur = win32api.GetCurrentThreadId()
+    win32gui.SendMessage(hwnd, win32con.WM_ACTIVATE, win32con.WA_ACTIVE, 0)
+    att = u.AttachThreadInput(cur, tid, True)
+    try:
+        win32gui.PostMessage(edit, win32con.WM_KEYDOWN, win32con.VK_RETURN, lp)
+        time.sleep(0.05)
+        win32gui.PostMessage(edit, win32con.WM_KEYUP, win32con.VK_RETURN, lp | 0xC0000000)
+    finally:
+        if att:
+            u.AttachThreadInput(cur, tid, False)
+
+
+def _focus_room(win32gui, win32con, hwnd, edit):
+    """채팅방 창을 맨 앞으로 가져오고 입력칸에 커서를 둔다. 실제로 그렇게 됐을 때만 True — 아니면 키를 누르지 않는다(엉뚱한 창에 글이 들어가지 않게)."""
+    import ctypes, win32api, win32process
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    if win32gui.IsIconic(hwnd):
+        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        time.sleep(0.3)
+    cur = win32api.GetCurrentThreadId()
+    fg = win32gui.GetForegroundWindow()
+    fg_tid = win32process.GetWindowThreadProcessId(fg)[0] if fg else 0
+    tid = win32process.GetWindowThreadProcessId(edit)[0]
+    a1 = u.AttachThreadInput(cur, fg_tid, True) if fg_tid and fg_tid != cur else 0
+    try:
+        try:
+            win32gui.BringWindowToTop(hwnd)
+            win32gui.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
+    finally:
+        if a1:
+            u.AttachThreadInput(cur, fg_tid, False)
+    time.sleep(0.3)
+    if win32gui.GetForegroundWindow() != hwnd:          # 윈도우가 막으면 Alt 를 한 번 눌렀다 떼고 다시
+        u.keybd_event(win32con.VK_MENU, 0, 0, 0)
+        try:
+            win32gui.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
+        u.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
+        time.sleep(0.3)
+    if win32gui.GetForegroundWindow() != hwnd:
+        return False
+    a2 = u.AttachThreadInput(cur, tid, True) if tid != cur else 0
+    try:
+        try:
+            win32gui.SetFocus(edit)
+        except Exception:
+            pass
+    finally:
+        if a2:
+            u.AttachThreadInput(cur, tid, False)
+    time.sleep(0.2)
+
+    class GUITHREADINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
+                    ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND), ("hwndMoveSize", wintypes.HWND),
+                    ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
+    gi = GUITHREADINFO(); gi.cbSize = ctypes.sizeof(GUITHREADINFO)
+    if not u.GetGUIThreadInfo(tid, ctypes.byref(gi)):
+        return False
+    return int(gi.hwndFocus or 0) == int(edit)
+
+
+def _key(u, win32con, vk, ctrl=False):
+    if ctrl:
+        u.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
+    u.keybd_event(vk, 0, 0, 0)
+    time.sleep(0.03)
+    u.keybd_event(vk, 0, win32con.KEYEVENTF_KEYUP, 0)
+    if ctrl:
+        u.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
+    time.sleep(0.15)
+
+
+def _paste_and_enter(win32gui, win32con, edit, text):
+    """방법 4: 글을 클립보드에 넣고 입력칸에 Ctrl+A → Ctrl+V → Enter 를 실제 키로 누른다(사람이 붙여 넣어 보내는 것과 같음). 클립보드는 되돌린다."""
+    import ctypes, win32clipboard
+    u = ctypes.windll.user32
+    old = None
+    win32clipboard.OpenClipboard()
+    try:
+        if win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+            old = win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
+        win32clipboard.EmptyClipboard()
+        win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, text.replace("\r\n", "\n").replace("\n", "\r\n"))
+    finally:
+        win32clipboard.CloseClipboard()
+    try:
+        _key(u, win32con, ord("A"), ctrl=True)
+        _key(u, win32con, ord("V"), ctrl=True)
+        time.sleep(0.3)
+        _key(u, win32con, win32con.VK_RETURN)
+    finally:
+        time.sleep(0.3)
+        try:
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                if old is not None:
+                    win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, old)
+            finally:
+                win32clipboard.CloseClipboard()
+        except Exception:
+            pass
+
+
 def send_pc(room, text, retry=2):
-    """채팅방 창(제목 = room)의 입력칸에 text 를 넣고 Enter."""
+    """채팅방 창(제목 ≈ room)의 입력칸에 text 를 넣고 보낸다. 반환: 보낸 방법 이름.
+    v1.56.3: 요즘 PC카톡은 글을 넣어 주기만 하면 '전송'이 눌리지 않는 상태로 남고 Enter 도 안 먹는 경우가 있어, 방법을 차례로 바꿔 가며 보낸다.
+      1) 글 넣고 Enter 보내기(예전 방식)  2) 창을 활성으로 알리고 Enter  3) 창을 앞으로 가져와 실제 Enter 키  4) 붙여넣기(Ctrl+V) 후 실제 Enter 키
+    매번 입력칸이 비었는지 보고, 비었으면(= 보내졌으면) 거기서 끝낸다 — 두 번 보내지 않는다. 3·4 는 화면이 잠겨 있으면 못 한다.
+    끝까지 안 되면 입력칸을 비워 두고(남은 글이 나중에 실수로 보내지지 않게) 왜 안 됐는지 알려 준다."""
     win32gui, win32con = _win()
     hwnd = _find_room(win32gui, room) or _open_room(win32gui, win32con, room)
     if not hwnd:
@@ -344,17 +467,65 @@ def send_pc(room, text, retry=2):
     edit = _input_box(win32gui, hwnd)
     if not edit:
         raise RuntimeError("채팅방 입력칸을 찾지 못했습니다 (카톡 버전이 바뀌었을 수 있음).")
-    for k in range(retry + 1):
-        win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, text.replace("\n", "\r\n"))
+    body = text.replace("\r\n", "\n").replace("\n", "\r\n")
+    why = []
+
+    def sent(wait=0.8):
+        time.sleep(wait)
+        return _box_len(win32gui, win32con, edit) == 0
+
+    def put():
+        win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, body)
         time.sleep(0.4)
-        win32gui.PostMessage(edit, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
-        win32gui.PostMessage(edit, win32con.WM_KEYUP, win32con.VK_RETURN, 0)
-        time.sleep(0.8)
-        # 입력칸이 비었으면 보내진 것
-        n = win32gui.SendMessage(edit, win32con.WM_GETTEXTLENGTH, 0, 0)
-        if n == 0:
-            return True
-    raise RuntimeError("Enter 를 보냈는데 입력칸이 비지 않았습니다. 창이 잠겨 있거나(잠금 모드) 방이 아닌 창일 수 있습니다.")
+
+    # 1) 예전 방식
+    put()
+    win32gui.PostMessage(edit, win32con.WM_KEYDOWN, win32con.VK_RETURN, 0)
+    win32gui.PostMessage(edit, win32con.WM_KEYUP, win32con.VK_RETURN, 0)
+    if sent():
+        return "1 글 넣고 Enter"
+    why.append("1) Enter 를 보냈지만 그대로")
+    # 2) 활성 알림 + 스캔 코드 Enter
+    try:
+        _enter_attached(win32gui, win32con, hwnd, edit)
+        if sent():
+            return "2 창 활성 뒤 Enter"
+        why.append("2) 창 활성 뒤 Enter 도 그대로")
+    except Exception as e:
+        why.append(f"2) {type(e).__name__}: {str(e)[:80]}")
+    # 3)·4) 창을 앞으로 가져와 실제 키
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        back = win32gui.GetForegroundWindow()
+        if _focus_room(win32gui, win32con, hwnd, edit):
+            try:
+                _key(u, win32con, win32con.VK_RETURN)
+                if sent():
+                    return "3 실제 Enter 키"
+                why.append("3) 실제 Enter 키도 그대로")
+                if win32gui.GetForegroundWindow() == hwnd:
+                    _paste_and_enter(win32gui, win32con, edit, body)
+                    if sent():
+                        return "4 붙여넣기 뒤 Enter 키"
+                    why.append("4) 붙여넣고 Enter 키를 눌러도 그대로")
+                else:
+                    why.append("4) 도중에 다른 창이 앞으로 와서 그만둠")
+            finally:
+                try:
+                    if back and back != hwnd and win32gui.IsWindow(back):
+                        win32gui.SetForegroundWindow(back)
+                except Exception:
+                    pass
+        else:
+            why.append("3) 채팅방 창을 맨 앞으로 가져오지 못함(화면이 잠겼거나 다른 창이 막음)")
+    except Exception as e:
+        why.append(f"3·4) {type(e).__name__}: {str(e)[:80]}")
+    try:
+        win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, "")        # 남은 글은 지운다
+    except Exception:
+        pass
+    raise RuntimeError("보내지 못했습니다 — " + " / ".join(why) + ". PC카톡이 잠금 모드이거나 화면이 잠겨 있지 않은지 확인하세요.")
 
 
 def diagnose(room):
@@ -441,8 +612,8 @@ def main(argv=None):
             print(f"\n(카톡 설정이 없어 보내지 않았습니다: {CONFIG} — 앱 데이터 관리 → 카톡 알림에서 방 이름을 저장하세요)")
         return 0
     try:
-        send_pc(cfg["room"], text)
-        print(f"보냄 → '{cfg['room']}' ({len(text.splitlines())}줄)"); log(f"보냄 → {cfg['room']}: {text.splitlines()[0]}")
+        how = send_pc(cfg["room"], text)
+        print(f"보냄 → '{cfg['room']}' ({len(text.splitlines())}줄, 방법 {how})"); log(f"보냄 → {cfg['room']} (방법 {how}): {text.splitlines()[0]}")
         if "--test" not in argv:
             try:
                 with open(STAMP, "w", encoding="utf-8") as f:

@@ -2776,8 +2776,9 @@ def page_data(ver):
         st.code(KK.compose(cfg={"room": room, "min_level": lvl, "max_items": int(mx), "site": kc.get("site", "https://farm.cod-elnath.ts.net")}))
     if b3.button("지금 보내기 (시험)", key="kk_send", disabled=not room.strip()):
         try:
-            KK.send_pc(room.strip(), f"[스마트팜] 카톡 알림 시험 {pd.Timestamp.now():%m/%d %H:%M} — 이 글이 보이면 연결된 것입니다.")
-            st.success(f"'{room}' 방에 보냈습니다. 카톡에서 확인하세요.")
+            how_ = KK.send_pc(room.strip(), f"[스마트팜] 카톡 알림 시험 {pd.Timestamp.now():%m/%d %H:%M} — 이 글이 보이면 연결된 것입니다.")
+            st.success(f"'{room}' 방에 보냈습니다. 카톡에서 확인하세요. (방법 {how_})")
+            KK.log(f"시험 보냄 → {room.strip()} (방법 {how_})")
         except Exception as e:
             st.error(f"보내지 못했습니다: {e}")
             KK.log(f"시험 보내기 실패({room.strip()}): {e}")
