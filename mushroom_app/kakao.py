@@ -431,6 +431,22 @@ def _focus_room(win32gui, win32con, hwnd, edit):
             pass
         u.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
         time.sleep(0.3)
+    if win32gui.GetForegroundWindow() != hwnd:          # v1.56.6: 화면 없이 도는 갱신 작업에서는 위 두 방법이 막혀서(12/19 08:31) 두 가지를 더 해 본다
+        try:
+            u.SwitchToThisWindow(hwnd, True)
+        except Exception:
+            pass
+        time.sleep(0.4)
+    if win32gui.GetForegroundWindow() != hwnd:          # 창을 내렸다 다시 올리면 윈도우가 그 창을 앞에 둔다
+        try:
+            win32gui.ShowWindow(hwnd, win32con.SW_MINIMIZE)
+            time.sleep(0.3)
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            time.sleep(0.4)
+            win32gui.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
+        time.sleep(0.3)
     if win32gui.GetForegroundWindow() != hwnd:
         return False
     a2 = u.AttachThreadInput(cur, tid, True) if tid != cur else 0
@@ -452,6 +468,24 @@ def _focus_room(win32gui, win32con, hwnd, edit):
     if not u.GetGUIThreadInfo(tid, ctypes.byref(gi)):
         return False
     return int(gi.hwndFocus or 0) == int(edit)
+
+
+def _front_info(win32gui):
+    """창을 앞으로 못 가져왔을 때 까닭을 짐작할 단서: 지금 맨 앞 창의 종류(클래스 이름 — 제목은 적지 않는다)와 화면 보호기 여부."""
+    bits = []
+    try:
+        fg = win32gui.GetForegroundWindow()
+        bits.append("맨 앞 창 종류 " + (win32gui.GetClassName(fg) if fg else "없음"))
+    except Exception:
+        pass
+    try:
+        import ctypes
+        b = ctypes.c_int(0)
+        if ctypes.windll.user32.SystemParametersInfoW(0x0072, 0, ctypes.byref(b), 0):      # SPI_GETSCREENSAVERRUNNING
+            bits.append("화면 보호기 " + ("켜짐" if b.value else "꺼짐"))
+    except Exception:
+        pass
+    return ", ".join(bits)
 
 
 def _key(u, win32con, vk, ctrl=False):
@@ -565,7 +599,7 @@ def send_pc(room, text, retry=2):
                 except Exception:
                     pass
         else:
-            why.append("3) 채팅방 창을 맨 앞으로 가져오지 못함(다른 창이 막음)")
+            why.append("3) 채팅방 창을 맨 앞으로 가져오지 못함(" + (_front_info(win32gui) or "까닭 모름") + ")")
     except Exception as e:
         why.append(f"3·4) {type(e).__name__}: {str(e)[:80]}")
     try:
