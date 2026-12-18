@@ -339,6 +339,32 @@ def _box_len(win32gui, win32con, edit):
     return win32gui.SendMessage(edit, win32con.WM_GETTEXTLENGTH, 0, 0)
 
 
+def _box_text(edit):
+    """입력칸에 지금 들어 있는 글. 못 읽으면 None.
+    요즘 PC카톡은 빈 입력칸에 안내 문구('메시지 입력')가 글로 들어 있어 글자 수가 0 이 아니다 — 그래서 '비었나'가 아니라 '우리 글이 아직 있나'로 본다."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.WinDLL("user32")
+        u.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_wchar_p]
+        u.SendMessageW.restype = ctypes.c_ssize_t
+        n = int(u.SendMessageW(edit, 0x000E, 0, None))            # WM_GETTEXTLENGTH
+        buf = ctypes.create_unicode_buffer(n + 2)
+        u.SendMessageW(edit, 0x000D, n + 1, buf)                  # WM_GETTEXT
+        return buf.value
+    except Exception:
+        return None
+
+
+def _still_there(win32gui, win32con, edit, body):
+    """우리가 넣은 글이 입력칸에 아직 남아 있나 (남아 있으면 안 보내진 것)."""
+    cur = _box_text(edit)
+    if cur is None:                                            # 글을 못 읽으면 예전처럼 글자 수로
+        return _box_len(win32gui, win32con, edit) != 0
+    key, now = _norm(body), _norm(cur)
+    return bool(now) and (now == key or key[:12] in now)
+
+
 def _enter_attached(win32gui, win32con, hwnd, edit):
     """방법 2: 창을 '활성'으로 알리고 입력 스레드를 붙인 뒤, 스캔 코드가 든 Enter 를 보낸다(그냥 보낸 Enter 를 무시하는 카톡 버전용)."""
     import ctypes, win32api, win32process
@@ -456,9 +482,11 @@ def _paste_and_enter(win32gui, win32con, edit, text):
 
 def send_pc(room, text, retry=2):
     """채팅방 창(제목 ≈ room)의 입력칸에 text 를 넣고 보낸다. 반환: 보낸 방법 이름.
+    v1.56.4: 보내졌는지는 '입력칸이 비었나'가 아니라 '우리 글이 입력칸에 아직 있나'로 본다(빈 칸에 안내 문구가 글로 들어 있어, 보내 놓고도
+    안 보내진 줄 알고 다음 방법으로 한 번 더 보내던 문제).
     v1.56.3: 요즘 PC카톡은 글을 넣어 주기만 하면 '전송'이 눌리지 않는 상태로 남고 Enter 도 안 먹는 경우가 있어, 방법을 차례로 바꿔 가며 보낸다.
       1) 글 넣고 Enter 보내기(예전 방식)  2) 창을 활성으로 알리고 Enter  3) 창을 앞으로 가져와 실제 Enter 키  4) 붙여넣기(Ctrl+V) 후 실제 Enter 키
-    매번 입력칸이 비었는지 보고, 비었으면(= 보내졌으면) 거기서 끝낸다 — 두 번 보내지 않는다. 3·4 는 화면이 잠겨 있으면 못 한다.
+    매번 우리 글이 입력칸에서 사라졌는지 보고, 사라졌으면(= 보내졌으면) 거기서 끝낸다 — 두 번 보내지 않는다. 3·4 는 화면이 잠겨 있으면 못 한다.
     끝까지 안 되면 입력칸을 비워 두고(남은 글이 나중에 실수로 보내지지 않게) 왜 안 됐는지 알려 준다."""
     win32gui, win32con = _win()
     hwnd = _find_room(win32gui, room) or _open_room(win32gui, win32con, room)
@@ -472,7 +500,7 @@ def send_pc(room, text, retry=2):
 
     def sent(wait=0.8):
         time.sleep(wait)
-        return _box_len(win32gui, win32con, edit) == 0
+        return not _still_there(win32gui, win32con, edit, body)
 
     def put():
         win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, body)
@@ -522,7 +550,8 @@ def send_pc(room, text, retry=2):
     except Exception as e:
         why.append(f"3·4) {type(e).__name__}: {str(e)[:80]}")
     try:
-        win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, "")        # 남은 글은 지운다
+        if _still_there(win32gui, win32con, edit, body):
+            win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, "")    # 남은 글은 지운다
     except Exception:
         pass
     raise RuntimeError("보내지 못했습니다 — " + " / ".join(why) + ". PC카톡이 잠금 모드이거나 화면이 잠겨 있지 않은지 확인하세요.")
@@ -570,6 +599,10 @@ def diagnose(room):
             win32gui.EnumChildWindows(hwnd, cb, None)
         except Exception:
             pass
+        if box:
+            t_ = _box_text(box)
+            rows.append(("입력칸 내용 읽기", "못 읽음(글자 수로만 확인)" if t_ is None else
+                         (f"비어 있음(글자 0)" if not t_ else f"안내 문구가 글로 들어 있음('{t_}')" if _norm(t_) in ("메시지입력", "메시지를입력하세요") else f"쓰다 만 글이 있음({len(t_)}자)"), True))
         rows.append(("글 입력칸", "찾음" if box else "못 찾음 — 창 안의 칸 종류: " + (", ".join(sorted(set(kids))[:8]) or "없음"), bool(box)))
     else:
         rows.append(("채팅방 창", f"'{room}' 창이 안 열려 있음" + (" — 비슷한 창: " + ", ".join(f"'{t}'" for t in alike[:3]) if alike else " — 카톡에서 그 방을 더블클릭해 따로 창으로 열어 두세요"), False))
