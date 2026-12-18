@@ -10,7 +10,7 @@ new.json     = {파일이름: {d, time, place, kind, agenda, n, attend[], attend
 index.json   = app_cache\\meeting\\index.json  →  {"updated": "...", "items": {파일이름: 위 내용 + size, mtime, read}}
 
 판독 규칙: 직원 외 개인 이름은 소속·직함으로만 / 전화·계좌·주소·차량번호 옮기지 않음 / 직원 개인 사유(건강·가족 등)는 '인원 변동'으로만.
-부서 이름은 배양실 · 팽이 · 팽이 포장실 · 새송이 · 반가공 · 기타 로 맞춘다. 향후계획은 plan 에.
+부서 이름은 배양실 · 팽이 · 팽이 포장실 · 새송이 · 반가공 · 기타 로 맞춘다. 향후계획은 plan 에 — sections 와 같은 [{name, lines[]}] 형식(글자열 목록 아님).
 """
 import sys, json, datetime as dt
 
@@ -40,6 +40,9 @@ def merge(index, new, listing, out, now=None):
     for name, r in N.items():
         for k in ("d", "sections", "attend"):
             assert k in r, f"{name}: {k} 없음"
+        for k in ("sections", "plan"):          # 둘 다 [{name, lines[]}] — 글자열만 넣으면 화면이 멈춘다(2026-12-17)
+            for s_ in r.get(k) or []:
+                assert isinstance(s_, dict) and isinstance(s_.get("lines"), list), f"{name}: {k} 는 [{{name, lines[]}}] 형식이어야 함"
         e = F.get(name, {})
         r = dict(r)
         if e.get("size"):

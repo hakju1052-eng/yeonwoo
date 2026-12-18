@@ -23,7 +23,26 @@ except Exception:
 
 ICON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets_eco_icon.png")      # eco 로고(포장 디자인에서 추출)
 LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets_eco_teal.png")
-st.set_page_config(page_title=C.APP_NAME, page_icon=ICON if os.path.exists(ICON) else "🍄", layout="wide")
+
+
+def _tab_title():
+    """브라우저 창(탭) 이름을 '지금 보는 화면 · 통합관리 시스템'으로 (v1.56.1 — 창을 여러 개 띄우면 이름이 다 같아 구분이 안 됐다).
+    왼쪽 메뉴(key=nav_page)와 묶인 화면 선택 줄(key=subnav_<메뉴>)에서 고른 값은 화면을 다시 그리기 전에 session_state 에
+    먼저 들어오므로, 맨 위에서 읽어 set_page_config 에 넘긴다. 로그인 전에는 앱 이름만."""
+    try:
+        p = st.session_state.get("nav_page")
+        if not p:
+            return C.APP_NAME
+        subs = auth.NAV_SUBS.get(p)
+        if subs:
+            sub = st.session_state.get(f"subnav_{p}") or st.session_state.get(f"_sub_{p}")
+            p = sub if sub in subs else subs[0]
+        return f"{p} · {C.APP_NAME}"
+    except Exception:
+        return C.APP_NAME
+
+
+st.set_page_config(page_title=_tab_title(), page_icon=ICON if os.path.exists(ICON) else "🍄", layout="wide")
 alt.data_transformers.disable_max_rows()
 PAL = {"실측": "#2a78d6", "설정": "#8a8f84", "비교": "#eb6834", "보조": "#1baf7a"}
 
@@ -3212,6 +3231,12 @@ def main():
     C.ensure_dirs()
     me = auth.gate()                      # 계정이 하나도 없으면 로그인 없이 지나간다
     allowed = auth.can_see(me["role"])
+    # 창 이름(_tab_title)은 맨 위에서 정해지므로, 처음 들어온 때에는 메뉴 값을 넣고 한 번 다시 그려 '개요 · …'로 맞춘다
+    if st.session_state.get("nav_page") not in allowed:
+        first = "nav_page" not in st.session_state
+        st.session_state["nav_page"] = allowed[0]
+        if first:
+            st.rerun()
     _scroll_hook()                        # 본문 맨 앞 고정 자리
     with st.sidebar:
         if os.path.exists(ICON):
@@ -3224,7 +3249,7 @@ def main():
         # 보이는 글자만 바뀌고 고른 값은 메뉴 이름 그대로다.
         lock = set(auth.STAFF_HIDE) if auth.is_admin(me) and not me.get("무인증") else set()
         key_ = set(auth.SUPER_ONLY) if auth.is_super(me) and not me.get("무인증") else set()
-        page = st.radio("페이지", allowed, label_visibility="collapsed",
+        page = st.radio("페이지", allowed, label_visibility="collapsed", key="nav_page",
                         format_func=lambda p: f"{p} 🔑" if p in key_ else (f"{p} 🔒" if p in lock else p))
         crop = ((st.radio("작물", list(C.CROPS), horizontal=True) if len(C.CROPS) > 1 else "팽이")
                 if page in ("배치", "계절·월별 비교") else None)

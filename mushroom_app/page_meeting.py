@@ -68,7 +68,9 @@ def _norm_line(l):
 def _norm_secs(secs):
     out = []
     for s in secs or []:
-        ls = [x for x in (_norm_line(l) for l in s.get("lines", [])) if x["t"]]
+        if not isinstance(s, dict):          # 묶음 없이 글자열만 온 줄(2026-12-17 판독 때 향후계획을 이렇게 써서 화면이 멈췄음) → '기타' 묶음으로
+            s = {"name": "기타", "lines": [s]}
+        ls = [x for x in (_norm_line(l) for l in (s.get("lines") or [])) if x["t"]]
         if ls:
             out.append({"name": str(s.get("name", "기타")).strip() or "기타", "lines": ls})
     return out
