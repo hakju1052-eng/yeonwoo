@@ -2780,6 +2780,13 @@ def page_data(ver):
             st.success(f"'{room}' 방에 보냈습니다. 카톡에서 확인하세요.")
         except Exception as e:
             st.error(f"보내지 못했습니다: {e}")
+            KK.log(f"시험 보내기 실패({room.strip()}): {e}")
+    if st.button("연결 점검 (보내지 않음)", key="kk_diag", disabled=not room.strip(), help="카톡 창과 채팅방 창을 찾을 수 있는지만 봅니다. 글은 보내지 않습니다."):
+        try:
+            for name_, res_, ok_ in KK.diagnose(room.strip()):
+                st.markdown(f"{'✅' if ok_ else '❌'} **{name_}** — {res_}")
+        except Exception as e:
+            st.error(f"점검하다 멈췄습니다: {type(e).__name__}: {e}")
     if os.path.exists(os.path.join(C.DATA_DIR, "_kakao_log.txt")):
         with st.expander("카톡 발송 기록"):
             st.code("".join(open(os.path.join(C.DATA_DIR, "_kakao_log.txt"), encoding="utf-8").readlines()[-15:]))

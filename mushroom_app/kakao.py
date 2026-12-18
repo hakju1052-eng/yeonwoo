@@ -246,9 +246,62 @@ def _win():
         raise RuntimeError("pywin32 가 없습니다. 메인PC에서 `pip install pywin32` 후 다시 실행하세요.")
 
 
+def _norm(t):
+    """방 이름 견주기용: 띄어쓰기를 모두 빼고 소문자로. '연우 /진성' 과 '연우/진성' 을 같은 이름으로 본다."""
+    return "".join(str(t or "").split()).lower()
+
+
+def _windows(win32gui):
+    """지금 떠 있는 창 [(hwnd, 제목, 클래스)] — 제목 있는 최상위 창만."""
+    out = []
+    def cb(h, _):
+        try:
+            t = win32gui.GetWindowText(h)
+            if t:
+                out.append((h, t, win32gui.GetClassName(h)))
+        except Exception:
+            pass
+        return True
+    win32gui.EnumWindows(cb, None)
+    return out
+
+
 def _find_room(win32gui, room):
+    """채팅방 창 찾기 (v1.56.2). 제목이 방 이름과 똑같은 창 → 띄어쓰기만 다른 창 → 방 이름으로 시작하는(또는 방 이름이 그 제목으로 시작하는) 창 하나.
+    예전에는 글자 하나·띄어쓰기 하나만 달라도 못 찾았다."""
     hwnd = win32gui.FindWindow(None, room)
-    return hwnd or 0
+    if hwnd:
+        return hwnd
+    key = _norm(room)
+    if not key:
+        return 0
+    W = [(h, t) for h, t, c in _windows(win32gui) if c.startswith("EVA_") or _norm(t) == key]
+    same = [h for h, t in W if _norm(t) == key]
+    if same:
+        return same[0]
+    near = [h for h, t in W if len(_norm(t)) >= 4 and (_norm(t).startswith(key) or key.startswith(_norm(t)))]
+    return near[0] if len(near) == 1 else 0
+
+
+def _input_box(win32gui, hwnd):
+    """채팅방 창의 글 입력칸. 카톡 버전에 따라 클래스 이름이 조금씩 달라 RICHEDIT 계열을 차례로 찾는다."""
+    for cls in ("RICHEDIT50W", "RichEdit50W", "RichEdit20W", "RICHEDIT60W"):
+        e = win32gui.FindWindowEx(hwnd, None, cls, None)
+        if e:
+            return e
+    found = []
+    def cb(h, _):
+        try:
+            if win32gui.GetClassName(h).upper().startswith("RICHEDIT"):
+                found.append(h)
+        except Exception:
+            pass
+        return True
+    try:
+        win32gui.EnumChildWindows(hwnd, cb, None)
+    except Exception:
+        pass
+    return found[0] if found else 0
 
 
 def _open_room(win32gui, win32con, room, wait=6.0):
@@ -288,7 +341,7 @@ def send_pc(room, text, retry=2):
     hwnd = _find_room(win32gui, room) or _open_room(win32gui, win32con, room)
     if not hwnd:
         raise RuntimeError(f"채팅방 창 '{room}' 을 찾지 못했습니다. 카톡에서 그 방을 더블클릭해 창으로 열어 두고 다시 해 보세요.")
-    edit = win32gui.FindWindowEx(hwnd, None, "RICHEDIT50W", None)
+    edit = _input_box(win32gui, hwnd)
     if not edit:
         raise RuntimeError("채팅방 입력칸을 찾지 못했습니다 (카톡 버전이 바뀌었을 수 있음).")
     for k in range(retry + 1):
@@ -304,6 +357,54 @@ def send_pc(room, text, retry=2):
     raise RuntimeError("Enter 를 보냈는데 입력칸이 비지 않았습니다. 창이 잠겨 있거나(잠금 모드) 방이 아닌 창일 수 있습니다.")
 
 
+def diagnose(room):
+    """보내지 않고 연결 상태만 본다 (v1.56.2) → [(항목, 결과, 정상 여부)]. 앱 데이터 관리 → 카톡 알림 → '연결 점검(보내지 않음)'.
+    다른 채팅방 이름은 드러내지 않는다 — 방 이름과 비슷한 창 제목만 보여 준다."""
+    rows = []
+    try:
+        win32gui, win32con = _win()
+    except RuntimeError as e:
+        return [("pywin32", str(e), False)]
+    rows.append(("pywin32", "설치돼 있음", True))
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        sid = ctypes.c_ulong(0)
+        k32.ProcessIdToSessionId(k32.GetCurrentProcessId(), ctypes.byref(sid))
+        con = k32.WTSGetActiveConsoleSessionId()
+        rows.append(("앱이 도는 자리", f"세션 {sid.value} (화면이 보이는 세션 {con})",
+                     sid.value == con))
+    except Exception as e:
+        rows.append(("앱이 도는 자리", f"확인 못 함: {type(e).__name__}", True))
+    W = _windows(win32gui)
+    rows.append(("보이는 창", f"{len(W)}개", len(W) > 0))
+    eva = [(h, t) for h, t, c in W if c.startswith("EVA_")]
+    main = win32gui.FindWindow("EVA_Window_Dblclk", None) or win32gui.FindWindow(None, "카카오톡")
+    rows.append(("PC카카오톡", f"켜져 있음 (카톡 창 {len(eva)}개)" if (main or eva) else "창을 찾지 못함 — 카카오톡이 로그인된 채 켜져 있어야 합니다", bool(main or eva)))
+    key = _norm(room)
+    alike = [t for h, t in eva if key and (_norm(t)[:4] == key[:4] or key in _norm(t) or _norm(t) in key) and len(_norm(t)) >= 2 and t != "카카오톡"]
+    hwnd = _find_room(win32gui, room) if key else 0
+    if hwnd:
+        t = win32gui.GetWindowText(hwnd)
+        rows.append(("채팅방 창", f"찾음 — 창 제목 '{t}'" + ("" if t == room else f" (적어 둔 이름 '{room}' 과 띄어쓰기 등이 조금 다르지만 같은 방으로 봄)"), True))
+        box = _input_box(win32gui, hwnd)
+        kids = []
+        def cb(h, _):
+            try:
+                kids.append(win32gui.GetClassName(h))
+            except Exception:
+                pass
+            return True
+        try:
+            win32gui.EnumChildWindows(hwnd, cb, None)
+        except Exception:
+            pass
+        rows.append(("글 입력칸", "찾음" if box else "못 찾음 — 창 안의 칸 종류: " + (", ".join(sorted(set(kids))[:8]) or "없음"), bool(box)))
+    else:
+        rows.append(("채팅방 창", f"'{room}' 창이 안 열려 있음" + (" — 비슷한 창: " + ", ".join(f"'{t}'" for t in alike[:3]) if alike else " — 카톡에서 그 방을 더블클릭해 따로 창으로 열어 두세요"), False))
+    return rows
+
+
 def log(msg):
     try:
         with open(os.path.join(C.DATA_DIR, "_kakao_log.txt"), "a", encoding="utf-8") as f:
@@ -312,10 +413,24 @@ def log(msg):
         pass
 
 
+STAMP = os.path.join(C.DATA_DIR, "_kakao_sent.txt")       # 아침 알림을 마지막으로 보낸 날짜 (하루 한 번만 보내려고)
+
+
+def _sent_today():
+    try:
+        return open(STAMP, encoding="utf-8").read().strip() == f"{pd.Timestamp.now():%Y-%m-%d}"
+    except OSError:
+        return False
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     dry = "--dry-run" in argv
     cfg = load_config()
+    # 오전에 갱신이 여러 번 돌아도(08:2x 판독 갱신, 09:00 정기 갱신 …) 아침 알림은 하루 한 번만 (v1.56.2). 다시 보내려면 --force
+    if cfg and cfg.get("room") and not dry and "--test" not in argv and "--force" not in argv and _sent_today():
+        print("(카톡 아침 알림은 오늘 이미 보냈습니다 — 다시 보내려면 --force)")
+        return 0
     if "--test" in argv:
         text = argv[argv.index("--test") + 1] if len(argv) > argv.index("--test") + 1 else "[스마트팜] 카톡 알림 테스트"
     else:
@@ -328,6 +443,12 @@ def main(argv=None):
     try:
         send_pc(cfg["room"], text)
         print(f"보냄 → '{cfg['room']}' ({len(text.splitlines())}줄)"); log(f"보냄 → {cfg['room']}: {text.splitlines()[0]}")
+        if "--test" not in argv:
+            try:
+                with open(STAMP, "w", encoding="utf-8") as f:
+                    f.write(f"{pd.Timestamp.now():%Y-%m-%d}")
+            except OSError:
+                pass
         return 0
     except Exception as e:
         print(f"실패: {e}"); log(f"실패: {e}")
