@@ -365,21 +365,109 @@ def _still_there(win32gui, win32con, edit, body):
     return bool(now) and (now == key or key[:12] in now)
 
 
+def _session_locked():
+    """윈도우가 알려 주는 '이 로그인 자리가 잠겼나' (v1.56.7). True/False, 알 수 없으면 None."""
+    try:
+        import ctypes, struct
+        from ctypes import wintypes
+        w = ctypes.windll.wtsapi32
+        f = w.WTSQuerySessionInformationW
+        f.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
+                      ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+        f.restype = wintypes.BOOL
+        w.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        buf = ctypes.c_void_p()
+        n = wintypes.DWORD(0)
+        if not f(None, 0xFFFFFFFF, 25, ctypes.byref(buf), ctypes.byref(n)):       # 지금 자리, WTSSessionInfoEx
+            return None
+        try:
+            if n.value < 20:
+                return None
+            raw = ctypes.string_at(buf.value, 20)
+            if struct.unpack_from("<I", raw, 0)[0] != 1:
+                return None
+            me = wintypes.DWORD(0)
+            k = ctypes.windll.kernel32
+            if not k.ProcessIdToSessionId(k.GetCurrentProcessId(), ctypes.byref(me)):
+                return None
+            # 자리 번호가 든 곳으로 칸 위치를 확인한다(64비트에서는 8, 아니면 4) — 맞는 곳이 없으면 믿지 않는다
+            for off in (8, 4):
+                if struct.unpack_from("<I", raw, off)[0] == me.value:
+                    flags = struct.unpack_from("<I", raw, off + 8)[0]
+                    return True if flags == 0 else False if flags == 1 else None      # 0 잠김 · 1 풀림
+            return None
+        finally:
+            w.WTSFreeMemory(buf)
+    except Exception:
+        return None
+
+
+def _proc_name(hwnd):
+    """그 창을 띄운 프로그램 파일 이름(예: LockApp.exe). 모르면 ''. 창 제목은 읽지 않는다."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u, k = ctypes.windll.user32, ctypes.windll.kernel32
+        pid = wintypes.DWORD(0)
+        u.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k.OpenProcess(0x1000, False, pid.value)                  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ""
+        try:
+            b = ctypes.create_unicode_buffer(520)
+            n = wintypes.DWORD(520)
+            if k.QueryFullProcessImageNameW(h, 0, b, ctypes.byref(n)):
+                return os.path.basename(b.value)
+        finally:
+            k.CloseHandle(h)
+    except Exception:
+        pass
+    return ""
+
+
+def _lock_app_front():
+    """맨 앞 창이 윈도우 잠금 화면(LockApp.exe)인가."""
+    try:
+        import ctypes
+        fg = ctypes.windll.user32.GetForegroundWindow()
+        return bool(fg) and _proc_name(fg).lower() in ("lockapp.exe", "logonui.exe")
+    except Exception:
+        return False
+
+
 def _screen_locked():
-    """윈도우 화면이 잠겨 있나 (v1.56.5). True/False, 알 수 없으면 None.
-    잠겨 있으면 입력 화면을 바꿀 수 없다(SwitchDesktop 실패) — 그때는 실제 키를 누를 수 없어 카톡을 보낼 방법이 없다."""
+    """윈도우 화면이 잠겨 있나. True/False, 알 수 없으면 None.
+    잠겨 있으면 실제 키를 누를 수 없어 카톡을 보낼 방법이 없다.
+    v1.56.5 의 '입력 화면 바꾸기(SwitchDesktop)' 확인은 잠금 화면이 떠 있어도 '풀림'으로 나오는 경우가 있어(12/19),
+    v1.56.7 부터 윈도우가 알려 주는 잠금 표시 → 맨 앞 창이 잠금 화면인지 → 예전 확인 순으로 본다."""
+    s = _session_locked()
+    if s is True:
+        return True
+    if _lock_app_front():
+        return True
+    old = None
     try:
         import ctypes
         u = ctypes.windll.user32
         h = u.OpenInputDesktop(0, False, 0x0100)          # DESKTOP_SWITCHDESKTOP
         if not h:
-            return True
-        try:
-            return not bool(u.SwitchDesktop(h))
-        finally:
-            u.CloseDesktop(h)
+            old = True
+        else:
+            try:
+                old = not bool(u.SwitchDesktop(h))
+            finally:
+                u.CloseDesktop(h)
     except Exception:
-        return None
+        old = None
+    if old is True:
+        return True
+    return s if s is not None else old
 
 
 def _enter_attached(win32gui, win32con, hwnd, edit):
@@ -476,6 +564,9 @@ def _front_info(win32gui):
     try:
         fg = win32gui.GetForegroundWindow()
         bits.append("맨 앞 창 종류 " + (win32gui.GetClassName(fg) if fg else "없음"))
+        pn = _proc_name(fg) if fg else ""
+        if pn:
+            bits.append("프로그램 " + pn)
     except Exception:
         pass
     try:
@@ -631,6 +722,9 @@ def diagnose(room):
         rows.append(("앱이 도는 자리", f"확인 못 함: {type(e).__name__}", True))
     lk = _screen_locked()
     rows.append(("화면 잠금", "잠겨 있음 — 이 상태에서는 보낼 수 없습니다(실제 키를 누를 수 없음)" if lk else "확인 못 함" if lk is None else "풀려 있음", lk is not True))
+    fi = _front_info(win32gui)
+    if fi:
+        rows.append(("지금 맨 앞 창", fi + " (창 제목은 읽지 않음)", True))
     W = _windows(win32gui)
     rows.append(("보이는 창", f"{len(W)}개", len(W) > 0))
     eva = [(h, t) for h, t, c in W if c.startswith("EVA_")]
