@@ -136,7 +136,7 @@ def compose(ref_date=None, cfg=None):
     cfg = cfg or load_config() or {}
     today = pd.Timestamp(ref_date) if ref_date else pd.Timestamp.today().normalize()
     y = today - pd.Timedelta(days=1)
-    max_items = int(cfg.get("max_items", 8))
+    max_items = max(3, int(cfg.get("max_items", 8)))   # 설정 '최대 줄 수' — 방 이름을 늘어놓는 줄(냉각기 급등·센서 새로 생김)에 쓴다 (v1.56.10, 전에는 읽기만 하고 안 썼음)
     lines = [f"[스마트팜 {today:%m/%d(%a)} 아침] 어제({y:%m/%d}) 기준"]
     # 0·1) 살균솥 · 냉각실 (공정 경고)
     try:
@@ -188,7 +188,7 @@ def compose(ref_date=None, cfg=None):
         surge = []
     if surge:
         lines.append(f"■ 냉각기 가동률 급등 {len(surge)}개 방 (평소 대비)")
-        lines.append("- " + ", ".join(f"{room} {c * 100:.0f}%({why} {m * 100:.0f}%)" for room, c, m, why in surge[:8]) + (" 외" if len(surge) > 8 else ""))
+        lines.append("- " + ", ".join(f"{room} {c * 100:.0f}%({why} {m * 100:.0f}%)" for room, c, m, why in surge[:max_items]) + (" 외" if len(surge) > max_items else ""))
         lines.append("  (같은 방·같은 사이클 일차의 이전 배치들과 비교, 이틀 연속이거나 크게 높은 방만 — 냉동기 가스 부족·고장 의심)")
     else:
         lines.append("■ 냉각기 가동률: 평소 수준")
@@ -208,7 +208,7 @@ def compose(ref_date=None, cfg=None):
         new_bad, cont, stale = [], [], []
     if new_bad or stale:
         parts = []
-        if new_bad: parts.append("새로 생김: " + ", ".join(new_bad[:8]) + (" 외" if len(new_bad) > 8 else ""))
+        if new_bad: parts.append("새로 생김: " + ", ".join(new_bad[:max_items]) + (" 외" if len(new_bad) > max_items else ""))
         if stale: parts.append("기록 끊김: " + ", ".join(stale[:6]) + (" 외" if len(stale) > 6 else ""))
         if cont: parts.append(f"계속 {len(cont)}개 방")
         lines.append("■ 센서 이상 — " + " / ".join(parts))
