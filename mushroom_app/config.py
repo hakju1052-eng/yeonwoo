@@ -4,7 +4,7 @@ import os
 
 APP_NAME = "통합관리 시스템"          # 2026-10-08 스마트팜 분석 시스템 → 통합관리 시스템 (반가공 현황까지 함께 보므로)
 APP_AUTHOR = "phj"
-VERSION = "1.56.10"
+VERSION = "1.57.0"
 SUPER_ADMINS = ("박학주",)          # 최고관리자(계정 관리) — 최고관리자가 한 명도 없을 때 이 계정을 자동으로 올린다(auth.ensure_super, v1.44.0)
 # 최고관리자 전용 메뉴가 읽는 바깥 자료 (v1.44.0). HOME 은 아래에서 정해지므로 여기서는 직접 구한다.
 ASSET_APP_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "자산분석")                                   # '자산 분석' — 그 폴더의 asset_app.py 를 그대로 돌린다(page_asset)
@@ -40,6 +40,7 @@ MISSING_PAY_SINCE = "2026-08-13"
 # 경영 자료 따로 띄우기 (v1.29.0): 본 앱(8501)에서 '경영 자료'를 누르면 같은 PC 의 다른 포트(office_port.txt, 없으면 8502)로 넘어간다.
 OFFICE_SEPARATE = True
 OFFICE_PORT = 8502
+PREWARM = True        # 자료가 새로 들어오면 앱 서버가 뒤에서 무거운 화면(개요·배치·이상 감시·일일 확인·재고 대사)을 미리 계산 (v1.57.0). 문제가 생기면 False
 MAIN_PORT = 8501
 FAX_AUTO_API = False      # 갱신(etl_cli) 때 API 로 팩스를 읽을지. False 면 화면 버튼으로만 — 평소엔 Claude 예약 작업이 직접 읽는다 (v1.27.0)
 AI_KEY_NAMES = ["anthropic_key.txt", "claude_api_key.txt", "claude_api.txt", "cluade_api.txt"]

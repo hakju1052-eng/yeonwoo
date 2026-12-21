@@ -2700,6 +2700,11 @@ def page_docs(ver, me=None):
 # ───────────────────────── 페이지: 데이터 관리 ─────────────────────────
 def page_data(ver):
     st.title("데이터 관리")
+    pw = _prewarm_start() if getattr(C, "PREWARM", True) else None
+    if pw:
+        st.caption("화면 미리 계산(자료가 들어오면 개요·배치·이상 감시·일일 확인·재고 대사를 미리 계산): "
+                   + (f"마지막 {pw['at']} · {pw['sec']}초" if pw.get("at") else "아직 안 돎 (서버가 켜진 뒤 2분쯤 지나면 돎)")
+                   + (" — 실패: " + "; ".join(pw["err"]) if pw.get("err") else ""))
     st.markdown(f"""- 환경 로그 CSV(유니팜 수집): `{C.DATA_DIR}`
 - 팽이 일지: `{C.log_dir('paengi')}`
 - 새송이 일지: `{C.log_dir('ss')}`
@@ -3240,8 +3245,90 @@ def _scroll_hook():
     </script>""", height=0)
 
 
+# ───────────── 미리 계산(예열) (v1.57.0) ─────────────
+# 자료가 새로 들어오면(캐시 파일 수정시각 = _ver() 가 바뀌면) 캐시가 새로 만들어져야 해서, 그다음 처음 여는 사람이
+# 개요·배치 탐색기·이상 감시에서 30~40초를 기다렸다(2026-12-21 점검). 앱 서버 안에서 뒤로 돌아가는 일꾼 하나가
+# 1분마다 _ver() 를 보고, 바뀐 뒤 1분 동안 그대로면(새로고침이 파일을 다 쓴 뒤) 화면과 같은 인자로 무거운 계산을 미리 해 둔다.
+# 캐시(st.cache_data)는 서버 전체가 같이 쓰므로 그 뒤에 여는 사람은 바로 본다. 끄려면 config.PREWARM = False.
+# 일꾼은 서버가 켜진 뒤 누군가 처음 접속할 때(로그인 화면 포함) 한 번 시작된다.
+def _prewarm_checklist(ver, today):
+    """page_checklist 기본값(기준일 어제·7일)과 똑같은 인자로."""
+    d0 = (today - pd.Timedelta(days=1)).date()
+    T, EX, ST = load_checklist(ver, str(d0), 7, str(today.date()))
+    load_stocked_no_data(ver, str(today.date()))
+    dates = [c for c in T.columns if not isinstance(c, str)] if not T.empty else []
+    if dates:
+        load_process_alerts(ver, str(dates[-1].date()), str(dates[0].date()))
+        load_loads_status(ver, str(dates[0].date()))
+
+
+def _prewarm_batches(ver):
+    """배치 탐색기(최근 입상 순·수확 완료만)와 배치 이력(최근 순·같은 계절)이 처음 열 때 고르는 배치의 보고서 자료.
+    두 화면이 load_batch_report 를 부르는 모양(인자 수)이 달라 캐시 열쇠도 따로라 각각 부른다."""
+    K, _ = load_paengi(ver)
+    if len(K) and "완결" in K:
+        D = K[K["완결"]].sort_values("입상일", ascending=False)
+        if len(D):
+            load_batch_report(ver, D.bid.iloc[0])
+    ST = load_stage_table(ver)
+    if len(ST) and "완결" in ST:
+        D = ST[ST["완결"]].sort_values("수확시작", ascending=False)
+        if len(D):
+            load_batch_report(ver, D.bid.iloc[0], A.RANK_BASES[0])
+
+
+def _prewarm_once(ver):
+    today = pd.Timestamp.today().normalize()
+    crop0 = list(C.CROPS)[0] if len(C.CROPS) > 1 else "팽이"
+    jobs = [("팽이 배치", lambda: load_paengi(ver)), ("새송이 배치", lambda: load_ss(ver)), ("월별", lambda: load_monthly(ver)),
+            ("이상 7일", lambda: load_anomalies(ver, OVERVIEW_DAYS)), ("이상 14일", lambda: load_anomalies(ver, 14)),
+            ("일일 확인", lambda: _prewarm_checklist(ver, today)),
+            ("공정 표", lambda: load_stage_table(ver)), ("솥 단위", lambda: load_loads_cycles(ver)), ("배양 이슈", lambda: load_culture_issues(ver)), ("배치 보고서", lambda: _prewarm_batches(ver)),
+            ("수리", lambda: load_repairs(ver)), ("재고 대사", lambda: load_recon(ver, crop0))]
+    bad = []
+    for name, fn in jobs:
+        try:
+            fn()
+        except Exception as e:                      # 한 화면이 실패해도 나머지는 계속 — 그 화면은 열 때 예전처럼 계산된다
+            bad.append(f"{name}: {type(e).__name__} {str(e)[:80]}")
+    return bad
+
+
+def _prewarm_loop(state):
+    import logging
+    for lg in ("streamlit.runtime.scriptrunner_utils.script_run_context", "streamlit.runtime.scriptrunner.script_run_context"):
+        logging.getLogger(lg).setLevel(logging.ERROR)    # 화면 밖 일꾼이라 '실행 맥락 없음' 경고가 줄마다 찍히는 것을 막는다
+    seen = None
+    while True:
+        try:
+            v = _ver()
+            if v and v != state["ver"]:
+                if v == seen:                           # 1분 동안 그대로 = 새로고침이 다 끝남
+                    t0 = time.time()
+                    bad = _prewarm_once(v)
+                    state.update(ver=v, at=time.strftime("%m/%d %H:%M"), sec=round(time.time() - t0), err=bad)
+                    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} 미리 계산 끝 {state['sec']}초" + (f" — 실패 {bad}" if bad else ""), flush=True)
+                seen = v
+        except Exception as e:
+            state["err"] = [f"{type(e).__name__} {str(e)[:120]}"]
+        time.sleep(60)
+
+
+@st.cache_resource(show_spinner=False)
+def _prewarm_start():
+    import threading
+    state = {"ver": None, "at": None, "sec": None, "err": None}
+    threading.Thread(target=_prewarm_loop, args=(state,), name="farm-prewarm", daemon=True).start()
+    return state
+
+
 def main():
     C.ensure_dirs()
+    if getattr(C, "PREWARM", True):
+        try:
+            _prewarm_start()                  # 서버당 한 번만 (v1.57.0)
+        except Exception:
+            pass
     me = auth.gate()                      # 계정이 하나도 없으면 로그인 없이 지나간다
     allowed = auth.can_see(me["role"])
     # 창 이름(_tab_title)은 맨 위에서 정해지므로, 처음 들어온 때에는 메뉴 값을 넣고 한 번 다시 그려 '개요 · …'로 맞춘다
