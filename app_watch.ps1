@@ -115,6 +115,28 @@ try {
         } else { Log 'REFRESH_REQUEST.txt found but refresh_all.bat missing' }
     }
 
+    # ---- solar monitor keep-alive (Downloads\solar_monitor\solar_monitor, dashboard port 8787) ----
+    # 2026-12-14 15:21 it stopped silently (no error in its own log) and nothing restarted it, so the telegram reports stopped.
+    # If its dashboard port is not listening, start it again (hidden, no browser). At most one try per 10 minutes.
+    # To keep it off on purpose, create solar_off.flag in that folder.
+    $solarDir = Join-Path $env:USERPROFILE 'Downloads\solar_monitor\solar_monitor'
+    $solarStamp = Join-Path $app 'solar_start.stamp'
+    if ((Test-Path (Join-Path $solarDir 'run.py')) -and -not (Test-Path (Join-Path $solarDir 'solar_off.flag'))) {
+        if (@(Get-NetTCPConnection -LocalPort 8787 -State Listen).Count -eq 0) {
+            $last = if (Test-Path $solarStamp) { (Get-Item $solarStamp).LastWriteTime } else { [datetime]::MinValue }
+            if (((Get-Date) - $last).TotalMinutes -ge 10) {
+                Set-Content -Path $solarStamp -Value (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+                Start-Process -FilePath 'pythonw' -ArgumentList 'run.py', '--no-browser' -WorkingDirectory $solarDir -WindowStyle Hidden
+                $sok = $false
+                for ($i = 0; $i -lt 15; $i++) {
+                    Start-Sleep -Seconds 2
+                    if (@(Get-NetTCPConnection -LocalPort 8787 -State Listen).Count -gt 0) { $sok = $true; break }
+                }
+                Log ('solar monitor not running -> started -> ' + $(if ($sok) { 'running on port 8787' } else { 'NOT listening yet - see solar_monitor\data\solar_monitor.log' }))
+            }
+        }
+    }
+
     # ---- apps: main app (app_port.txt, default 8501) + management-data app (office_port.txt, default 8502) ----
     $files  = Get-ChildItem -Path (Join-Path $app 'mushroom_app') -Recurse -Filter *.py | Where-Object { $_.FullName -notmatch '__pycache__' }
     $newest = ($files | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc

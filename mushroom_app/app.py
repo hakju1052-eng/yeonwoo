@@ -2637,7 +2637,7 @@ def _doc_files(d, depth):
 
 def page_docs(ver, me=None):
     st.title("자료실")
-    st.caption("월말·월 마감 보고 PPT, 포장실 결산, 자동 생성 보고서, 직접 올린 파일을 한곳에서 봅니다. 같은 사내망 어느 PC에서든 내려받을 수 있습니다. "
+    st.caption("월말·월 마감 보고 PPT, 포장실 결산, 자동 생성 보고서, 직접 올린 파일을 한곳에서 봅니다. 회사 안팎 어디서든(사내망·바깥 주소) 내려받을 수 있습니다. "
                "맨 앞 '마감 대조' 탭은 마감보고 숫자를 앱 집계와 견준 것입니다.")
     up_dir = _doc_dir(C.DOC_SOURCES["앱에서 올린 자료"])
     with st.expander("파일 올리기 (PPT·PDF·엑셀·영상)"):
@@ -3100,6 +3100,13 @@ def _office_page(v, me):
         hdr = {}
     host = hdr.get("host", "")
     outside = hdr.get("x-forwarded-proto", "") == "https" or (host and ":" not in host)   # 사이트 공개(https 터널)로 들어온 경우
+    if outside:
+        # v1.56.9: 바깥(https 주소)에서는 8502 로 넘어갈 수 없으니(사내망 주소) 이 앱 안에서 바로 그린다.
+        # 계산은 미리 만들어 둔 office_bundle 캐시를 읽으므로 대개 몇 초 안에 뜬다. 관리자 확인은 page_office.render 안에서 한다.
+        from mushroom_app import page_office as PO
+        st.caption("밖에서 접속 중 — 경영 자료를 이 화면 안에서 엽니다(사내망에서는 따로 띄운 화면으로 넘어갑니다).")
+        PO.render(v, me)
+        return
     name = _lan_ip() if (outside or not host) else host.rsplit(":", 1)[0]
     url = f"http://{name}:{port}"
     if not _office_running(port):
@@ -3111,11 +3118,9 @@ def _office_page(v, me):
             PO.render(v, me)
         return
     st.title("경영 자료")
-    if outside:
-        st.info(f"경영 자료는 사내망에서만 열립니다: **{url}** (회사 PC·와이파이에서 접속)")
     st.link_button(f"경영 자료 열기 → {url}", url, type="primary")
     st.caption("경영 자료는 본 앱이 느려지지 않도록 따로 띄운 화면에서 엽니다. 계정·로그인은 같습니다. 돌아올 때는 그 화면 왼쪽 위 '← 통합관리 시스템으로'.")
-    if not outside and st.session_state.get("_office_jumped") != url:
+    if st.session_state.get("_office_jumped") != url:
         st.session_state["_office_jumped"] = url           # 한 번만 자동으로 넘어간다(뒤로 오면 버튼으로)
         components.html(f"""<script>
           try {{ const a = window.parent.document.createElement('a'); a.href = {json.dumps(url)}; a.target = '_self';
