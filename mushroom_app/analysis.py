@@ -1536,6 +1536,8 @@ def anomalies(env=None, days=14, ref_date=None):
     last = env.groupby("room").date.max()
     active = env[env.date > today - pd.Timedelta(days=60)].groupby("room").run.mean()
     for room, d in last.items():
+        if room in C.UNLINKED_ROOMS:                     # 일부러 연결하지 않는 방
+            continue
         if (today - d).days > R["log_stale_days"] and active.get(room, 0) > 0.2:
             add("높음", "로그 중단", room, d, f"마지막 기록 {d.date()} 이후 {(today - d).days}일간 데이터 없음")
     # 2. 센서 이상 (습도 포화·냉각실 뜨거운 솥은 뺀 '불가능한 값') · 장비 에러 — 이어진 날은 한 건
@@ -3027,6 +3029,8 @@ def stocked_no_data(today=None, env=None):
     last = env.groupby("room")["date"].max()
     rows = []
     for _, r in T.iterrows():
+        if r["방"] in C.UNLINKED_ROOMS:                  # 일부러 연결하지 않는 방
+            continue
         lr = last.get(r["방"])
         lr = pd.Timestamp(lr).normalize() if lr is not None and pd.notna(lr) else None
         if lr is not None and lr >= latest:

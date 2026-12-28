@@ -203,7 +203,7 @@ def compose(ref_date=None, cfg=None):
         bad_prev = set(e[(e.date < y) & (e.date >= y - pd.Timedelta(days=7)) & is_bad].room)
         new_bad = sorted(bad_y - bad_prev); cont = sorted(bad_y & bad_prev)
         last = e.groupby("room").date.max(); active = e[e.date > y - pd.Timedelta(days=30)].groupby("room").run.mean()
-        stale = sorted(r for r, d in last.items() if (y - d).days >= 2 and active.get(r, 0) > 0.2)
+        stale = sorted(r for r, d in last.items() if (y - d).days >= 2 and active.get(r, 0) > 0.2 and r not in C.UNLINKED_ROOMS)
     except Exception:
         new_bad, cont, stale = [], [], []
     if new_bad or stale:
