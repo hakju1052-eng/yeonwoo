@@ -26,7 +26,7 @@ import os, re, json, glob, time, zipfile, datetime as dt
 import xml.etree.ElementTree as ET
 from . import config as C
 
-RULES = 2                     # 읽는 규칙 번호 — 바뀌면 전부 다시 읽는다
+RULES = 3                     # 읽는 규칙 번호 — 바뀌면 전부 다시 읽는다
 OUT = os.path.join(C.CACHE_DIR, "worklog.json")
 FILES = os.path.join(C.CACHE_DIR, "worklog_files.json")
 EXTS = (".docx", ".hwp", ".xlsx", ".xlsm")
@@ -455,16 +455,30 @@ def _year_for(wd, m, d, hint):
     return best
 
 
+PART_WORK, PART_SITE = "업무일지", "작업일지"
+
+
+def _sheet_part(title):
+    """부장 일일업무보고서의 시트가 업무일지인가 작업일지인가 (v1.58.0).
+    '(생산·공장)' = 작업일지(유탕·포장·수율·재고·설비), 나머지 '(일반·사무)'·회의록·HACCP 관리현황 = 업무일지."""
+    return PART_SITE if re.search(r"생산|공장", title) else PART_WORK
+
+
 def parse_xlsx_daily(path, who):
-    """반가공 부장 일일업무보고서(하루 한 파일, '보고일자'·'작성일자' 칸이 있는 양식). 다른 양식이면 []."""
+    """반가공 부장 일일업무보고서(하루 한 파일, '보고일자'·'작성일자' 칸이 있는 양식). 다른 양식이면 [].
+    기록은 하루 하나 그대로 두고, 줄마다 업무일지·작업일지를 나눈다('parts' → parse_file 이 줄에 part 를 단다)."""
     import openpyxl
     from . import etl_banagong as B
     wb = openpyxl.load_workbook(path, data_only=True)
     if not any("일일업무보고서" in ws.title.replace(" ", "") for ws in wb.worksheets):
         return []
+    try:
+        B.fill_formulas(path, wb)
+    except Exception:
+        pass                                                     # 식을 못 풀어도 보고서는 읽는다
     d = by = None
     role = ""
-    body = []
+    body = {PART_WORK: [], PART_SITE: []}
     for ws in wb.worksheets:
         if "대시보드" in ws.title or "누적" in ws.title:
             continue
@@ -475,17 +489,20 @@ def parse_xlsx_daily(path, who):
                 m = re.search(r"직급\s*[:：]\s*(.+)$", str(ws.cell(r, c).value or ""))
                 if m and not role:
                     role = m.group(1).split("/")[-1].strip()
-        body += [("  " if l.get("sub") else "") + l["t"] for l in lines]
+        if lines and "회의록" in ws.title:
+            body[PART_WORK].append("회의록" + (" — " + x if (x := re.sub(r"회의록|[()_\s]", " ", ws.title).strip()) else ""))
+        body[_sheet_part(ws.title)] += [("  " if l.get("sub") else "") + l["t"] for l in lines]
     if d is None:
         m = re.match(r"(\d{2})(\d{2})(\d{2})", os.path.basename(path))
         try:
             d = dt.date(2000 + int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
         except ValueError:
             d = None
-    if d is None or not body:
+    if d is None or not any(body.values()):
         return []
     name = who or by or ""
-    return [{"d": d.isoformat(), "title": "반가공 일일업무보고서", "who": (name + " " + role).strip(), "body": "\n".join(body), "note": ""}]
+    return [{"d": d.isoformat(), "title": "반가공 일일업무보고서", "who": (name + " " + role).strip(),
+             "parts": [(p, "\n".join(ls)) for p, ls in body.items() if ls], "note": ""}]
 
 
 def parse_xlsx(path, who):
@@ -608,6 +625,8 @@ def parse_file(path, rel):
             name = re.sub(r"\s*(팀장|대리|사원|과장|부장|이사|주임|실장|차장|수석연구원|연구원)\s*$", "", who).replace(" ", "")
             role = compact[len(name):] if name and compact.startswith(name) else ""
         lines = to_lines(r.get("body"))
+        for part, text_ in r.get("parts") or []:         # 업무일지·작업일지가 한 파일에 든 보고서
+            lines += [{**l, "part": part} for l in to_lines(text_)]
         note = to_lines(r.get("note"))
         if sum(len(l["t"]) for l in lines + note) < 4:
             continue

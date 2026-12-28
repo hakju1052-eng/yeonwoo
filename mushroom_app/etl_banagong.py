@@ -1389,14 +1389,14 @@ def _kbj_row(heads, vals):
         return t
     if any('현재고' in h_ for h_ in heads):                   # 원·부재료 재고
         unit = txt(H('단위'))
-        t = ' '.join(x for x in (first, second) if x) + f': 현재고 {_n0(H("현재고"))}{" " + unit if unit else ""}'
+        now, note = H('현재고'), txt(H('비고'))
+        t = ' '.join(x for x in (first, second) if x) + (f': 현재고 {_n0(now)}{" " + unit if unit else ""}' if txt(now) else ': 현재고 적힌 값 없음')
         ex = []
         if isnum(H('금일입고')) and H('금일입고'): ex.append(f'입고 {_n0(H("금일입고"))}')
         if isnum(H('금일사용')) and H('금일사용'): ex.append(f'사용 {_n0(H("금일사용"))}')
         if isnum(H('안전재고')): ex.append(f'안전재고 {_n0(H("안전재고"))}')
         if ex:
             t += ' (' + ' · '.join(ex) + ')'
-        note = txt(H('비고'))
         if note and note != '정상':
             t += ' — ' + note
         return t
@@ -1418,6 +1418,39 @@ def _kbj_row(heads, vals):
     if note and not any(i for i, h_ in enumerate(heads) if '담당' in h_ and '비고' in h_):   # '담당/비고' 칸은 담당 이름뿐이라 뺌
         t += ' — ' + note
     return t
+
+_F_SUM = re.compile(r'^=\$?[A-Z]{1,2}\$?\d+(?:[+\-](?:\$?[A-Z]{1,2}\$?\d+|\d+(?:\.\d+)?))*$')
+_F_IF = re.compile(r'^=IF\((\$?[A-Z]{1,2}\$?\d+)<(\$?[A-Z]{1,2}\$?\d+),"([^"]*)","([^"]*)"\)$', re.I)
+
+def fill_formulas(path, wb):
+    """값이 저장되지 않은 계산식 칸을 채운다 (v1.58.0). 부장 보고서는 12/9 부터 계산식만 있고 값이 없는 채 저장돼 현재고가 비어 보였다.
+    더하기·빼기 식(예: '=D21+E21-F21-2071' — 실사 보정이 식에 들어 있기도 함)과 '=IF(G21<H21,"발주필요","정상")' 만 풀고, 나머지 식은 빈칸으로 둔다."""
+    import openpyxl
+    wf = openpyxl.load_workbook(path)                         # 식이 든 것
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    n = 0
+    for ws in wb.worksheets:
+        if ws.title not in wf.sheetnames:
+            continue
+        todo = [(c.coordinate, c.value.replace(' ', '') if not c.value.upper().startswith('=IF') else c.value)
+                for row in wf[ws.title].iter_rows() for c in row
+                if isinstance(c.value, str) and c.value.startswith('=') and ws[c.coordinate].value is None]
+        get = lambda ref: ws[ref.replace('$', '')].value
+        for at, f in todo:
+            if not _F_SUM.match(f):
+                continue
+            total, ok = 0, True
+            for sign, ref in re.findall(r'([+\-]?)(\$?[A-Z]{1,2}\$?\d+|\d+(?:\.\d+)?)', f[1:]):
+                v = float(ref) if ref[0].isdigit() else (get(ref) if get(ref) is not None else 0)
+                ok = ok and num(v)
+                total += (-v if sign == '-' else v) if num(v) else 0
+            if ok:
+                ws[at].value = total; n += 1
+        for at, f in todo:
+            m = _F_IF.match(f)
+            if m and num(get(m.group(1))) and num(get(m.group(2))):
+                ws[at].value = m.group(3) if get(m.group(1)) < get(m.group(2)) else m.group(4); n += 1
+    return n
 
 def _kbj_sheet(sh):
     """(날짜, 작성자, lines) — lines 는 [{'t', 'sub'?}]"""
@@ -1513,6 +1546,10 @@ def parse_reports_extra(src):
                 wb = load(path)
             except Exception:
                 continue
+            try:
+                fill_formulas(path, wb)
+            except Exception:
+                pass                                            # 식을 못 풀어도 보고서는 읽는다
             d = by = None
             lines = []
             for ws in wb.worksheets:

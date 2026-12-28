@@ -17,6 +17,8 @@ CSS = """<style>
 .wl-card li.iss{color:#b42318}.wl-note{margin-top:.25rem;padding:.3rem .5rem;border-radius:6px;background:rgba(240,180,40,.12)}
 .wl-tag{display:inline-block;font-size:.72em;padding:0 .4em;margin-left:.3em;border-radius:9px;border:1px solid rgba(128,128,128,.4);opacity:.75;vertical-align:1px}
 .wl-tag.iss{border-color:#d92d20;color:#d92d20;opacity:1}
+.wl-part{font-weight:600;font-size:.92em;margin:.35rem 0 .1rem;padding:.1rem .5rem;border-left:3px solid #2e7d4f;background:rgba(46,125,79,.08)}
+.wl-part.site{border-left-color:#8a8a8a;background:rgba(128,128,128,.1);cursor:pointer}.wl-part small{font-weight:400;opacity:.65;margin-left:.3rem}
 .wl-card mark{padding:0 .1em}.wl-day{margin:.9rem 0 .1rem;font-size:1.05rem;font-weight:700}
 </style>"""
 
@@ -51,14 +53,37 @@ def _li(l, q):
     return f'<li class="{cls}">{_hl(l["t"], q)}{tags}</li>'
 
 
-def _card(r, q, show_rep):
-    L = r["lines"]
+def _shown(L, show_rep):
     # 양식 줄은 접되, 바로 아래에 새 내용이 이어지는 머리 줄(예: '설비 보수 및 긴급 대응')은 흐리게 남겨 무슨 항목인지 보이게 한다
-    lines = [l for i, l in enumerate(L) if show_rep or not l.get("rep") or (i + 1 < len(L) and not L[i + 1].get("rep"))]
-    hidden = len(r["lines"]) - len(lines)
+    return [l for i, l in enumerate(L) if show_rep or not l.get("rep") or (i + 1 < len(L) and not L[i + 1].get("rep"))]
+
+
+def _parts_html(L, q, show_rep, open_site):
+    """업무일지·작업일지가 한 파일에 든 보고서(반가공 부장)를 두 칸으로. 업무일지는 펼치고 작업일지는 접어 둔다. → (html, 보인 줄 수)"""
+    h, n = "", 0
+    for part, about in ((WL.PART_WORK, "수주·거래처·인허가·투자"), (WL.PART_SITE, "현장 기록 — 유탕·포장·수율·재고·설비")):
+        ls = _shown([l for l in L if l.get("part") == part], show_rep)
+        if not ls:
+            continue
+        n += len(ls)
+        ul = "<ul>" + "".join(_li(l, q) for l in ls) + "</ul>"
+        if part == WL.PART_SITE:
+            h += (f'<details{" open" if open_site else ""}><summary class="wl-part site">{part}<small>{about} · {len(ls)}줄</small></summary>{ul}</details>')
+        else:
+            h += f'<div class="wl-part">{part}<small>{about}</small></div>{ul}'
+    return h, n
+
+
+def _card(r, q, show_rep, open_site=False):
+    L = r["lines"]
+    split = any(l.get("part") for l in L)
+    lines = [] if split else _shown(L, show_rep)
+    parts, n = _parts_html(L, q, show_rep, open_site) if split else ("", len(lines))
+    hidden = len(L) - n
     h = f'<div class="wl-card"><div class="wl-h">{html.escape(r["who"])}<small>{html.escape(" ".join(x for x in (r.get("role"), r.get("title")) if x))}</small></div>'
     if lines:
         h += "<ul>" + "".join(_li(l, q) for l in lines) + "</ul>"
+    h += parts
     if hidden:
         h += f'<div style="font-size:.8em;opacity:.55">매일 같은 양식 줄 {hidden}개 접음</div>'
     if r["note"]:
@@ -97,7 +122,8 @@ def render(ver=None):
     people = sorted({r["who"] for r in recs})
     today = dt.date.today()
     st.caption(f"Z:\\업무일지 의 담당자별 업무보고서(워드·한글·엑셀), 반가공 업무보고서(일일 업무보고서·부장 일일업무보고서), 운영지원부 일일업무보고서(Z:\\최세라\\●업무보고서) {len(D.get('files', []))}개 파일 → {len(recs):,}일치 · 마지막 읽음 {D.get('updated', '')} · "
-               "줄마다 내용을 보고 분류를 자동으로 붙였습니다(가끔 틀릴 수 있음). 전화·계좌·차량번호는 가리고 출퇴근 시각 줄은 뺐습니다. 운영지원부 보고서의 인사/노무 업무는 업무명·진행상황만 싣습니다.")
+               "줄마다 내용을 보고 분류를 자동으로 붙였습니다(가끔 틀릴 수 있음). 전화·계좌·차량번호는 가리고 출퇴근 시각 줄은 뺐습니다. 운영지원부 보고서의 인사/노무 업무는 업무명·진행상황만 싣습니다. "
+               "반가공 부장 보고서는 업무일지와 작업일지(현장 기록)를 나눠 보여 줍니다 — 작업일지는 눌러서 펼치세요.")
 
     c1, c2, c3, c4 = st.columns([1.1, 1.8, 1.1, 1.6])
     per = c1.selectbox("기간", ["최근 7일", "최근 14일", "최근 30일", "이번 달", "지난 달", "최근 1년", "전체"], index=1, key="wl_per")
@@ -124,7 +150,7 @@ def render(ver=None):
     with t1:
         show_rep = st.toggle("매일 같은 양식 줄도 보기", value=False, key="wl_rep",
                              help="양식에 늘 적혀 있는 줄(예: '접종기 분해 청소 매일')은 기본으로 접어 둡니다")
-        _by_day(Y, q, show_rep)
+        _by_day(Y, q, show_rep, open_site=bool(q) or tag != "전체")
     with t2:
         _issues(X, q)
     with t5:
@@ -145,7 +171,7 @@ def _meeting_tab():
         st.error(f"주간회의록 화면을 그리다 멈췄습니다: {type(e).__name__}: {e}")
 
 
-def _by_day(Y, q, show_rep):
+def _by_day(Y, q, show_rep, open_site=False):
     if not Y:
         st.info("조건에 맞는 기록이 없습니다."); return
     days = sorted({r["d"] for r in Y}, reverse=True)
@@ -155,7 +181,7 @@ def _by_day(Y, q, show_rep):
         st.markdown(f'<div class="wl-day">{_dlabel(d)} <small style="font-weight:400;opacity:.6">{d[:4]}년 · {len(rs)}명</small></div>', unsafe_allow_html=True)
         cols = st.columns(2) if len(rs) > 1 else [st.container()]
         for i, r in enumerate(rs):
-            cols[i % len(cols)].markdown(_card(r, q, show_rep), unsafe_allow_html=True)
+            cols[i % len(cols)].markdown(_card(r, q, show_rep, open_site), unsafe_allow_html=True)
     if len(days) > lim:
         if st.button(f"이전 날짜 더 보기 ({len(days) - lim}일 남음)", key="wl_more"):
             st.session_state["wl_lim"] = lim + 10; st.rerun()
@@ -168,7 +194,7 @@ def _issues(X, q):
             for l in ls:
                 if "이슈" in l["tags"] and (not q or q.lower() in l["t"].lower()):
                     rows.append({"날짜": r["d"], "요일": WD[dt.date.fromisoformat(r["d"]).weekday()], "담당자": r["who"],
-                                 "내용": l["t"], "분류": ", ".join(t for t in l["tags"] if t != "이슈"), "칸": part})
+                                 "내용": l["t"], "분류": ", ".join(t for t in l["tags"] if t != "이슈"), "칸": l.get("part") or part})
     st.caption("고장·누수·파손·오염·불량·지연·빈대·단종·보류 같은 낱말이 든 줄만 모았습니다. 같은 고장을 여러 사람이 적으면 여러 줄로 나옵니다.")
     if not rows:
         st.info("기간 안에 이슈 줄이 없습니다."); return
@@ -176,7 +202,7 @@ def _issues(X, q):
     st.dataframe(T, hide_index=True, use_container_width=True, height=min(600, 38 + 35 * len(T)),
                  column_config={"날짜": st.column_config.TextColumn(width=90), "요일": st.column_config.TextColumn(width=40),
                                 "담당자": st.column_config.TextColumn(width=70), "내용": st.column_config.TextColumn(width=520),
-                                "분류": st.column_config.TextColumn(width=130), "칸": st.column_config.TextColumn(width=50)})
+                                "분류": st.column_config.TextColumn(width=130), "칸": st.column_config.TextColumn(width=70)})
     c = T["분류"].str.split(", ").explode().replace("", "기타").value_counts()
     st.caption("분류별 이슈 줄 (한 줄이 여러 분류에 들 수 있음): " + " · ".join(f"{k} {v}" for k, v in c.items()))
 
