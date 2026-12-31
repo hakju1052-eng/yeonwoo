@@ -103,7 +103,11 @@ PRODUCTS = {
     'cube':     {'name': '허니맛탕큐브', 'unit': '', 'kind': '고구마 반가공'},
     'costino':  {'name': '코티노스 올리브유 감자칩', 'unit': '봉', 'kind': '감자칩'},   # 2026-10 새 제품(올리브유 감자칩 위탁생산). 처음 '코스티노'로 적었다가 '코티노스'로 정정(2026-11-03, 정미씨)
     'hika':     {'name': '히카칩', 'unit': '봉', 'kind': '히카마칩'},   # 2026-10-29 부터 가공일지 생김(히카마 원물 → 전처리 → 유탕)
+    # 2026-12-31 정미씨 요청으로 등록한 새 제품 두 가지. 'new' = 가공일지가 아직 없어도 화면에 '가공일지 없음' 칸으로 보여 준다.
+    'pyogo':    {'name': '로우앤슬로우 표고칩 40g', 'unit': '봉', 'kind': '표고칩', 'new': True},     # 가공일지 2026-12-26~ (표고 입고 → 전처리(4등분) → 당침·탈수 → 유탕)
+    'chickpea': {'name': '칙피스(병아리콩) 25g', 'unit': '봉', 'kind': '병아리콩칩', 'new': True},   # 가공일지 파일은 아직 없음(2026-12-31) — 제목에 '칙피스'나 '병아리콩'이 들면 읽는다
 }
+PROD_KEYS = ['crunteen', 'costino', 'hika', 'pyogo', 'chickpea', 'homi', 'dalkom', 'mattang', 'stick', 'cube']   # 화면 순서
 
 # 원본 문서(업무보고서·작업지시서·결재요청서 등)에 잘못 적힌 이름을 화면에서 바로잡는다 — 원본 파일은 손대지 않음.
 # 2026-11-03 정미씨: 감자칩 이름은 '코스티노'가 아니라 '코티노스'(10월 문서에 코스티노로 적힌 것이 많음).
@@ -127,6 +131,8 @@ def product_of_title(title):
     if '코티노스' in t or '코스티노' in t or '올리브유감자칩' in t: return 'costino'
     if '크런틴' in t: return 'crunteen'
     if '히카' in t: return 'hika'
+    if '표고' in t: return 'pyogo'
+    if '칙피스' in t or '병아리콩' in t: return 'chickpea'
     if '호미칩' in t: return 'homi'
     if '달콤바삭' in t: return 'dalkom'
     if '생고구맛탕칩' in t: return 'mattang'
@@ -190,7 +196,9 @@ def classify(path):
         return ('note', None)
     if '파렛트' in h:
         return ('pallet', None)
-    if '전처리' in h and '반제품' in h:      # 코티노스: '전처리 반제품'(전처리해서 만든 반제품 kg) — 사용량과 따로
+    if '당침' in h or '탈수후' in h:         # 표고칩: '전처리 당침,탈수후(kg)' — 전처리 다음 단계(쌀조청 당침·탈수 뒤 무게)
+        return ('brine', None)
+    if '전처리' in h and ('반제품' in h or '등분' in h):   # 코티노스: '전처리 반제품'(전처리해서 만든 반제품 kg) — 사용량과 따로. 표고칩: '전처리 쿼터등분(kg)'
         return ('semiMade', None)
     if '반제품' in h and '재고' in h:        # 코티노스: '재고(반제품)'
         return ('semi', None)
@@ -206,7 +214,7 @@ def classify(path):
         return ('oilIn', None)
     if '사용' in h and any(k in h for k in ('현미유', '팜올레인', '올리브', '식용유', '대두유')):
         return ('oilUse', None)
-    if '입고' in h and any(k in h for k in ('고구마', '감자', '원물', '히카마')):
+    if '입고' in h and any(k in h for k in ('고구마', '감자', '원물', '히카마', '표고', '병아리콩')):
         return ('rawIn', None)
     if '반제품' in h:
         return ('semi', None)
@@ -235,7 +243,7 @@ def classify(path):
         return ('stock', variant)
     return None
 
-SUM_METRICS = ('rawIn', 'preUse', 'semiMade', 'batches', 'procUse', 'oilIn', 'oilUse', 'fuel',
+SUM_METRICS = ('rawIn', 'preUse', 'semiMade', 'brine', 'batches', 'procUse', 'oilIn', 'oilUse', 'fuel',
                'packBox', 'pack', 'ship', 'workHours', 'yIn', 'yOut', 'yGood', 'yBad')
 
 def parse_log_sheet(sh, yymm):
@@ -335,22 +343,30 @@ def parse_production(src):
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
         for sn in wb.sheetnames:
             m = re.search(r'\((\d{4})\)', sn)
-            if not m or not m.group(1).startswith('26'):
+            if not m:
                 continue
+            yymm = m.group(1)
             ws = wb[sn]
             title = None
-            for row in ws.iter_rows(min_row=1, max_row=2, max_col=3):
-                for cell in row:
+            first_d = None
+            for ri, row in enumerate(ws.iter_rows(min_row=1, max_row=8, max_col=3), 1):
+                for ci, cell in enumerate(row):
                     v = getattr(cell, 'value', None)
-                    if isinstance(v, str) and v.strip():
+                    if ri <= 2 and title is None and isinstance(v, str) and v.strip():
                         title = v.strip()
-                        break
-                if title:
-                    break
+                    if ci == 0 and first_d is None and isinstance(v, (dt.datetime, dt.date)):
+                        first_d = v
             p = product_of_title(title or '')
             if not p:
                 continue
-            key = (p, m.group(1))
+            # 다른 제품 일지를 복사해 만든 파일은 시트 이름이 옛 달 그대로일 수 있다(표고칩 12월 일지의 시트 이름이 '…(2610)').
+            # 제목에 적힌 달과 첫 날짜의 달이 같고 시트 이름만 다르면 날짜 쪽을 따른다.
+            tm = re.search(r'\((\d{1,2})\s*월\)', title or '')
+            if first_d is not None and tm and int(tm.group(1)) == first_d.month and first_d.strftime('%y%m') != yymm:
+                yymm = first_d.strftime('%y%m')
+            if not ('2601' <= yymm <= '9912'):        # 2026년 이후 시트만(예전에는 '26'으로 시작하는 것만 읽어 2027년 시트가 빠지게 돼 있었음)
+                continue
+            key = (p, yymm)
             mt = os.path.getmtime(path)
             if key not in found or found[key][0] < mt:
                 found[key] = (mt, path, sn, title)
@@ -380,11 +396,14 @@ def build_production(products, today):
     out = []
     daily = []
     raw_stock = {}
-    for key in ['crunteen', 'costino', 'hika', 'homi', 'dalkom', 'mattang', 'stick', 'cube']:
+    for key in PROD_KEYS:
+        meta = PRODUCTS[key]
         if key not in products:
+            if meta.get('new'):       # 등록은 했지만 가공일지 파일이 아직 없는 새 제품 — 빈 칸으로 보여 준다
+                out.append({'key': key, 'name': meta['name'], 'kind': meta['kind'], 'unit': meta['unit'], 'variants': [],
+                            'months': {}, 'stock': {}, 'semi': None, 'lastActivity': None, 'noLog': True})
             continue
         pr = products[key]
-        meta = PRODUCTS[key]
         months = {}
         last_activity = None
         stock_run, stock_date, stock_basis = {}, {}, {}
@@ -517,6 +536,8 @@ def product_of_item(name):
     if '호미칩' in t: return 'homi'
     if '달콤바삭' in t: return 'dalkom'
     if '맛탕칩' in t or '생고구맛탕' in t: return 'mattang'
+    if '표고' in t: return 'pyogo'
+    if '칙피스' in t or '병아리콩' in t: return 'chickpea'
     if '크런틴' in t: return 'crunteen'
     if '히카' in t: return 'hika'
     if '스윗' in t or '순고칩' in t: return 'sweet'
@@ -1973,7 +1994,8 @@ def build(src, outdir, today=None, progress=print):
 
     sources = []
     for p in products:
-        sources.append({'key': 'prod_' + p['key'], 'label': f"{p['name']} 가공일지", 'area': '생산', 'latest': p['lastActivity']})
+        sources.append(dict({'key': 'prod_' + p['key'], 'label': f"{p['name']} 가공일지", 'area': '생산', 'latest': p['lastActivity']},
+                            **({'note': '가공일지 파일이 아직 없음'} if p.get('noLog') else {})))
     if sales:
         sources.append({'key': 'sales', 'label': '거래명세표', 'area': '매출', 'latest': latest([s['d'] for s in sales['statements']]), 'file': sales['file']})
     if purchases:

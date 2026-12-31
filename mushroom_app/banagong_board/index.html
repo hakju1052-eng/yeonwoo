@@ -12,7 +12,7 @@ html,body{margin:0;padding:0}
   --ok:#2C7A4B; --ok-soft:#DCEFE2; --warn:#B4530F; --warn-soft:#FBE8D6; --bad:#B42318; --bad-soft:#FADFDB;
   --btn:#1C231F; --btn-ink:#F2F3EE;
   --viz-muted:#C8CCC2;
-  --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300; --s7:#7a5bd6; --s8:#0e9aa7;
+  --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300; --s7:#7a5bd6; --s8:#0e9aa7; --s9:#8a5a2b; --s10:#5f7183;
   --shadow:0 1px 2px rgba(28,35,31,.06),0 8px 28px rgba(28,35,31,.10);
   --f-body:"Source Sans Pro","Source Sans 3",-apple-system,"Malgun Gothic","맑은 고딕","Apple SD Gothic Neo","Noto Sans KR",sans-serif;
   --f-mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
@@ -24,7 +24,7 @@ html,body{margin:0;padding:0}
   --accent:#E3A642; --accent-soft:#3A2D15;
   --ok:#62C38B; --ok-soft:#1B3427; --warn:#F09A5A; --warn-soft:#3A2617; --bad:#F2796B; --bad-soft:#3E201C;
   --btn:#E7ECE6; --btn-ink:#141916; --viz-muted:#3F4A44;
-  --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300; --s7:#9a82ea; --s8:#2bb5c0;
+  --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300; --s7:#9a82ea; --s8:#2bb5c0; --s9:#b98455; --s10:#8fa1b3;
   --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 28px rgba(0,0,0,.4);
   color-scheme:dark}}
 :root[data-theme="dark"]{
@@ -33,7 +33,7 @@ html,body{margin:0;padding:0}
   --accent:#E3A642; --accent-soft:#3A2D15;
   --ok:#62C38B; --ok-soft:#1B3427; --warn:#F09A5A; --warn-soft:#3A2617; --bad:#F2796B; --bad-soft:#3E201C;
   --btn:#E7ECE6; --btn-ink:#141916; --viz-muted:#3F4A44;
-  --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300; --s7:#9a82ea; --s8:#2bb5c0;
+  --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300; --s7:#9a82ea; --s8:#2bb5c0; --s9:#b98455; --s10:#8fa1b3;
   --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 28px rgba(0,0,0,.4);
   color-scheme:dark}
 *{box-sizing:border-box}
@@ -233,12 +233,14 @@ ol.steps{margin:0;padding-left:20px;display:grid;gap:6px;font-size:14px}
 /* ───────── 기본 설정 ───────── */
 const DOCS = { meta:"meta/info", prod:"prod/summary", daily:"prod/daily", sales:"sales/all", purchase:"purchase/all",
   ledgers:"stock/ledgers", labor:"labor/all", boiler:"equip/boiler", reports:"reports/all" };
-const PROD_ORDER = ["crunteen","costino","hika","homi","dalkom","mattang","stick","cube"];
-const PNAME = { crunteen:"크런틴", costino:"코티노스 올리브유 감자칩", hika:"히카칩", homi:"호미칩", dalkom:"달콤바삭 고구마칩", mattang:"생고구맛탕칩", stick:"고구마스틱", cube:"허니맛탕큐브",
+const PROD_ORDER = ["crunteen","costino","hika","pyogo","chickpea","homi","dalkom","mattang","stick","cube"];
+const PNAME = { crunteen:"크런틴", costino:"코티노스 올리브유 감자칩", hika:"히카칩", pyogo:"로우앤슬로우 표고칩 40g", chickpea:"칙피스(병아리콩) 25g", homi:"호미칩", dalkom:"달콤바삭 고구마칩", mattang:"생고구맛탕칩", stick:"고구마스틱", cube:"허니맛탕큐브",
   sweet:"스윗구마칩", etc:"운임·파레트 등", other:"기타", fee:"운임·택배" };
-const PUNIT = { crunteen:"봉", costino:"봉", hika:"봉", homi:"봉", dalkom:"봉", mattang:"봉", stick:"", cube:"개" };
-const PCOLOR = { crunteen:"var(--s1)", costino:"var(--s7)", hika:"var(--s8)", homi:"var(--s2)", dalkom:"var(--s3)", mattang:"var(--s4)", stick:"var(--s5)", cube:"var(--s6)" };
-const BONG = new Set(["crunteen","costino","hika","homi","dalkom","mattang"]);
+const PUNIT = { crunteen:"봉", costino:"봉", hika:"봉", pyogo:"봉", chickpea:"봉", homi:"봉", dalkom:"봉", mattang:"봉", stick:"", cube:"개" };
+const PCOLOR = { crunteen:"var(--s1)", costino:"var(--s7)", hika:"var(--s8)", pyogo:"var(--s9)", chickpea:"var(--s10)", homi:"var(--s2)", dalkom:"var(--s3)", mattang:"var(--s4)", stick:"var(--s5)", cube:"var(--s6)" };
+const BONG = new Set(["crunteen","costino","hika","pyogo","chickpea","homi","dalkom","mattang"]);
+const PSHORT = { costino:"코티노스", pyogo:"표고칩", chickpea:"칙피스" };      // 달력 칸처럼 좁은 곳에 쓰는 짧은 이름
+const PRE = new Set(["costino","hika","pyogo","chickpea"]);                    // 전처리 단계를 일지에 따로 적는 제품
 const TABS = [["home","한눈에"],["prod","생산"],["sales","매출·출고"],["stock","재고"],["buy","구매"],["labor","인력"],["log","업무일지"],["src","자료"]];
 const MONTH_TABS = new Set(["home","prod","sales","buy","labor"]);
 const CONTINUOUS = { labor:1, ledger_sub:1, ledger_pack:1, boiler:1, reports:1 };
@@ -512,7 +514,7 @@ function planCell(d, opt){                       // 달력 한 칸: 날짜 · �
   const acts = d <= S.today ? daily().filter(r => r.d === d).map(r => {
     const pk = keySum(r,"pack"), pu = keySum(r,"procUse"), pre = (r.preUse || 0);
     const t = pk ? `포장 ${fmt(pk)}${PUNIT[r.p] || ""}` : pu ? `가공 ${fmt(pu)}kg` : pre ? `전처리 ${fmt(pre)}kg` : "";
-    return t ? `${esc(PNAME[r.p] === "코티노스 올리브유 감자칩" ? "코티노스" : PNAME[r.p])} ${t}` : ""; }).filter(Boolean) : [];
+    return t ? `${esc(PSHORT[r.p] || PNAME[r.p])} ${t}` : ""; }).filter(Boolean) : [];
   let body = "";
   if (e && e.off) body = `<div class="pl mm">휴무</div>`;
   else if (e && e.items && e.items.length) body = e.items.map(planItemHtml).join("");
@@ -575,9 +577,10 @@ function vProd(){
     const r = rows.filter(x => x.p === k);
     const v = { rawIn: sum(r, x => keySum(x,"rawIn")), proc: sum(r, x => keySum(x,"procUse")), batches: sum(r, x => keySum(x,"batches")), oil: sum(r, x => keySum(x,"oilUse")), pack: sum(r, x => keySum(x,"pack")), ship: sum(r, x => keySum(x,"ship")) };
     const unit = PUNIT[k], idle = !r.length;
-    h += `<div class="panel pcard${idle ? " idle" : ""}"><div class="ph">${sw(k)}<b>${esc(PNAME[k])}</b><span class="pill">${esc(p.kind)}</span>${idle ? `<span class="pill">이달 작업 없음</span>` : ""}<span class="last">최근 작업 ${p.lastActivity ? esc(dShort(p.lastActivity)) : "—"}</span></div>`;
+    h += `<div class="panel pcard${idle ? " idle" : ""}"><div class="ph">${sw(k)}<b>${esc(PNAME[k])}</b><span class="pill">${esc(p.kind)}</span>${p.noLog ? `<span class="pill warn">가공일지 없음</span>` : idle ? `<span class="pill">이달 작업 없음</span>` : ""}<span class="last">최근 작업 ${p.lastActivity ? esc(dShort(p.lastActivity)) : "—"}</span></div>`;
     h += `<div class="mgrid">` + m("원물 입고", v.rawIn, "kg") + m("가공 사용", v.proc, "kg") + m("가공 횟수", v.batches, "회") + m("유지 사용", v.oil, "캔") +
-      ((k === "costino" || k === "hika") ? m("전처리 반제품", sum(r, x => keySum(x,"semiMade")), "kg") : "") +
+      (k === "pyogo" ? m("전처리 사용", sum(r, x => keySum(x,"preUse")), "kg") + m("쿼터 등분", sum(r, x => keySum(x,"semiMade")), "kg") + m("당침·탈수 후", sum(r, x => keySum(x,"brine")), "kg")
+        : PRE.has(k) ? m("전처리 반제품", sum(r, x => keySum(x,"semiMade")), "kg") : "") +
       (k === "stick" ? "" : m("포장", v.pack, unit) + m("출고", v.ship, unit)) + `</div>`;
     if (k === "crunteen"){
       const fr = (p.variants || []).map(f => ({ f, pack: sum(r, x => x["pack|"+f] || 0), ship: sum(r, x => x["ship|"+f] || 0), st: (p.stock || {})[f] }));
@@ -590,6 +593,8 @@ function vProd(){
       const fr = ["기본","치즈맛"].map(f => ({ f, pack: sum(r, x => x["pack|"+f] || 0), ship: sum(r, x => x["ship|"+f] || 0), st: (p.stock || {})[f] }));
       if (fr.some(x => x.pack || x.ship || x.st)) h += `<div class="tw"><table><thead><tr><th>종류</th><th class="n">포장</th><th class="n">출고</th><th class="n">재고(계산)</th></tr></thead><tbody>` +
         fr.map(x => `<tr><td>${esc(variantName("dalkom", x.f))}</td><td class="n">${x.pack ? fmt(x.pack) : "—"}</td><td class="n">${x.ship ? fmt(x.ship) : "—"}</td><td class="n">${x.st ? fmt(x.st.v) : "—"}</td></tr>`).join("") + `</tbody></table></div>`;
+    } else if (p.noLog){
+      h += `<p class="muted small" style="margin:0">제품은 등록돼 있습니다. '생산출고일지및 원재료수불' 폴더에 가공일지 파일(제목에 '칙피스' 또는 '병아리콩')이 올라오면 다음 갱신부터 생산·재고가 표시됩니다.</p>`;
     } else {
       const ents = Object.entries(p.stock || {});
       if (ents.length) h += `<p class="muted small" style="margin:0">현재 재고 ${esc(fmt(sum(ents, e => e[1].v)))}${esc(unit)} · ${esc(dShort(ents[0][1].d))} ${esc(ents[0][1].basis === "기록" ? "일지 기록" : "포장−출고 계산")}</p>`;
@@ -620,7 +625,8 @@ function vProd(){
     for (const r of byDay){
       const unit = PUNIT[r.p];
       const vparts = base => Object.keys(r).filter(k => k.startsWith(base + "|") && r[k]).map(k => `${SHORT[k.split("|")[1]] || k.split("|")[1]} ${fmt(r[k])}`).join(" · ");
-      const note = [r.fuel ? `경유 ${fmt(r.fuel)}L 주유` : "", r.oilIn ? `현미유 ${fmt(r.oilIn)}캔 입고` : "", r.note || ""].filter(Boolean).join(" · ");
+      const note = [(r.p === "pyogo" || r.p === "chickpea") && r.preUse ? `전처리 ${fmt(r.preUse,1)}kg${r.semiMade ? ` → ${fmt(r.semiMade,1)}kg` : ""}` : "", (r.p === "pyogo" || r.p === "chickpea") && r.brine ? `당침·탈수 후 ${fmt(r.brine,1)}kg` : "",
+        r.fuel ? `경유 ${fmt(r.fuel)}L 주유` : "", r.oilIn ? `현미유 ${fmt(r.oilIn)}캔 입고` : "", r.note || ""].filter(Boolean).join(" · ");
       const pk = keySum(r,"pack"), sh = keySum(r,"ship"), pu = keySum(r,"procUse");
       h += `<tr><td class="nw">${r.d !== last ? esc(dLabel(r.d)) : ""}</td><td class="nw">${sw(r.p)}${esc(PNAME[r.p])}</td><td class="n">${r.rawIn ? fmt(r.rawIn)+"kg" : ""}</td><td class="n">${pu ? fmt(pu)+"kg" : ""}</td><td class="n">${r.batches ? fmt(r.batches) : ""}</td><td class="n">${r.oilUse ? fmt(r.oilUse,1)+"캔" : ""}</td>` +
         `<td class="n">${pk ? fmt(pk)+unit : ""}${vparts("pack") ? `<div class="muted small">${esc(vparts("pack"))}</div>` : ""}</td><td class="n">${sh ? fmt(sh)+unit : ""}${vparts("ship") ? `<div class="muted small">${esc(vparts("ship"))}</div>` : ""}</td><td>${esc(note)}</td></tr>`;
