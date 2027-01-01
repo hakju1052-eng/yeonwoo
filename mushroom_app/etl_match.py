@@ -99,6 +99,12 @@ def match(MD, D, L):
         gi = G[(G["작물"] == crop) & (G["시장"] == mk)]
         left = {i: gi.at[i, "박스"] for i in gi.index}
         priced = gi[gi["박스단가"].notna()].sort_values("날짜")
+        # 아래 반복에서 줄마다 표를 다시 뒤지지 않게, 바뀌지 않는 값(날짜·예정경매일·반올림 단가)을 한 번만 뽑아 둔다 (v1.60.0 —
+        # 판매일마다 priced·gi 전체를 .at 로 훑던 네 줄이 이 함수 시간의 2/3 였다. 고르는 줄과 순서는 전과 같다).
+        p_idx, g_idx = list(priced.index), list(gi.index)
+        p_date, p_plan, g_date = priced["날짜"].to_dict(), priced["예정경매일"].to_dict(), gi["날짜"].to_dict()
+        p_plan_na = {i: pd.isna(v) for i, v in p_plan.items()}
+        ps_date, ps_plan, ps_round, ps_plan_na = priced["날짜"], priced["예정경매일"], priced["박스단가"].round(), priced["예정경매일"].isna()
 
         def take(i, j, t, sale, kind):
             left[i] -= t
@@ -111,9 +117,10 @@ def match(MD, D, L):
         for sale, fd in f.groupby("판매일"):
             sd = _prev_ship(sale, gi, ship_days, last_ship)
             unit = fd[fd["종류"] == "단가"]
+            m_plan, m_same, lo_day = (ps_plan == sale), (ps_date == sd) & ps_plan_na, sale - pd.Timedelta(days=LAG_MAX)
             for j, r in unit.iterrows():                                   # ⓪ 비고에 이 경매일로 넘긴다고 적힌 줄부터
                 need = r["박스"] - F.at[j, "확인박스"]
-                for i in priced.index[(priced["예정경매일"] == sale) & (priced["박스단가"].round() == r["단가"])]:
+                for i in priced.index[m_plan & (ps_round == r["단가"])]:
                     if need <= 0.5:
                         break
                     t = min(need, left[i])
@@ -121,7 +128,7 @@ def match(MD, D, L):
                         take(i, j, t, sale, "이월박스" if gi.at[i, "날짜"] < sd else "경매박스"); need -= t
             for j, r in unit.iterrows():                                   # ①
                 need = r["박스"] - F.at[j, "확인박스"]
-                for i in priced.index[(priced["날짜"] == sd) & (priced["박스단가"].round() == r["단가"]) & priced["예정경매일"].isna()]:
+                for i in priced.index[m_same & (ps_round == r["단가"])]:
                     if need <= 0.5:
                         break
                     t = min(need, left[i])
@@ -130,10 +137,9 @@ def match(MD, D, L):
             # ①-2 단위가 다른 줄: 장부 '미니 24박스 12,000원'이 시장에선 '2kg 비포 96개 3,000원'(한 박스 = k개) — 단가가 1/k 이고
             #     개수가 k배인 줄들을 모아 금액으로 맞춘다 (서부청과 새송이, v1.27.3)
             #     비고로 이 경매일에 넘긴 줄·더 앞 출하일에서 넘어온 줄도 같은 방법으로 (9/28 미니 8박스 6,400원 = 9/30 '1,600원 32개', v1.29.4)
-            planned_ = [i for i in priced.index if priced.at[i, "예정경매일"] == sale and left[i] > 0.5]
-            same_ = [i for i in priced.index if priced.at[i, "날짜"] == sd and left[i] > 0.5 and pd.isna(priced.at[i, "예정경매일"])]
-            older_ = [i for i in priced.index if sale - pd.Timedelta(days=LAG_MAX) <= priced.at[i, "날짜"] < sd and left[i] > 0.5
-                      and pd.isna(priced.at[i, "예정경매일"])]
+            planned_ = [i for i in p_idx if p_plan[i] == sale and left[i] > 0.5]
+            same_ = [i for i in p_idx if p_date[i] == sd and left[i] > 0.5 and p_plan_na[i]]
+            older_ = [i for i in p_idx if lo_day <= p_date[i] < sd and left[i] > 0.5 and p_plan_na[i]]
             for i in planned_ + same_ + older_:
                 kind_ = "이월박스" if gi.at[i, "날짜"] < sd else "경매박스"
                 p_ = round(gi.at[i, "박스단가"])
@@ -158,7 +164,7 @@ def match(MD, D, L):
                             F.at[j, "짝"] = f"단위 다름(1박스={k}개) 일치"
                             need_u -= t
                     break
-            cand = [i for i in gi.index if gi.at[i, "날짜"] == sd and left[i] > 0.5]   # ②
+            cand = [i for i in g_idx if g_date[i] == sd and left[i] > 0.5]   # ②
             rest = fd[fd["박스"] - F.loc[fd.index, "확인박스"] > 0.5]
             sumonly = rest[rest["종류"] == "합계만"]
             use = sumonly if len(sumonly) else rest
