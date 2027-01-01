@@ -14,7 +14,7 @@ import streamlit as st
 
 from . import config as C, auth
 
-_FULL = {"use_container_width": True}
+_FULL = C.st_full()          # 새 Streamlit 은 width="stretch" (v1.60.0)
 KIND = {"status": "사이트 보고 이상", "stale": "자료 갱신 멈춤", "underperf": "출력 저조", "zero": "출력 0", "source_down": "사이트 접속 실패"}
 
 

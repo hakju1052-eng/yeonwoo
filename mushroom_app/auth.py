@@ -416,7 +416,7 @@ def gate():
             pw = st.text_input("비밀번호", type="password")
             keep = st.checkbox("이 기기에서 로그인 유지", value=True,
                                help=f"{SESSION_DAYS}일 동안 이 브라우저에서는 바로 들어옵니다. 여러 사람이 쓰는 PC라면 끄세요.")
-            go = st.form_submit_button("로그인", type="primary", use_container_width=True)
+            go = st.form_submit_button("로그인", type="primary", **C.st_full("form_submit_button"))
         if go:
             r = verify(uid, pw)
             if isinstance(r, tuple) and r[0] == "locked":
@@ -476,7 +476,7 @@ def _my_password_box(st, u):
             cur = st.text_input("지금 비밀번호", type="password")
             n1 = st.text_input("새 비밀번호", type="password", help=PW_HINT + ". 영문은 대소문자를 구분합니다.")
             n2 = st.text_input("새 비밀번호 한 번 더", type="password")
-            go = st.form_submit_button("바꾸기", use_container_width=True)
+            go = st.form_submit_button("바꾸기", **C.st_full("form_submit_button"))
         if go:
             err = change_own_password(u["id"], cur, n1, n2)
             if err:
@@ -503,7 +503,7 @@ def sidebar_box():
         return
     st.caption(f"{u['name']} ({u['role']})")
     _my_password_box(st, u)
-    if st.button("로그아웃", use_container_width=True):
+    if st.button("로그아웃", **C.st_full("button")):
         log_access(u, "로그아웃")
         session_drop(st.session_state.pop("_sid", None))
         _cookie_set(COOKIE, "", 0)

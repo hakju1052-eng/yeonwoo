@@ -199,7 +199,7 @@ def _issues(X, q):
     if not rows:
         st.info("기간 안에 이슈 줄이 없습니다."); return
     T = pd.DataFrame(rows).sort_values(["날짜", "담당자"], ascending=[False, True])
-    st.dataframe(T, hide_index=True, use_container_width=True, height=min(600, 38 + 35 * len(T)),
+    st.dataframe(T, hide_index=True, **C.st_full(), height=min(600, 38 + 35 * len(T)),
                  column_config={"날짜": st.column_config.TextColumn(width=90), "요일": st.column_config.TextColumn(width=40),
                                 "담당자": st.column_config.TextColumn(width=70), "내용": st.column_config.TextColumn(width=520),
                                 "분류": st.column_config.TextColumn(width=130), "칸": st.column_config.TextColumn(width=70)})
@@ -219,7 +219,7 @@ def _status(recs, today):
                      "마지막 보고": _dlabel(last) + f" {last[:4]}", "경과": f"{gap}일", "최근 30일": sum(1 for r in rs if r["d"] >= d30),
                      "전체": len(rs), "처음": rs[-1]["d"] if rs else "",
                      "상태": "🟢" if gap <= 2 else ("🟡" if gap <= 7 else "⚪ 오래됨")})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame(rows), hide_index=True, **C.st_full())
 
 
 def _talk_docs(q):
@@ -237,7 +237,7 @@ def _talk_docs(q):
         T = T[m]
     T = T.copy()
     T["올린시각"] = T["올린시각"].dt.strftime("%m/%d %H:%M")
-    st.dataframe(T[["올린시각", "올린사람", "종류", "제목", "메모", "파일"]].head(200), hide_index=True, use_container_width=True, height=min(400, 38 + 35 * min(len(T), 10)))
+    st.dataframe(T[["올린시각", "올린사람", "종류", "제목", "메모", "파일"]].head(200), hide_index=True, **C.st_full(), height=min(400, 38 + 35 * min(len(T), 10)))
     st.caption("출하지시서는 시장별 지시 박스를 읽어 경영 자료 → 출하 대사에 '지시 박스'로 넣습니다. 엑셀 화면 캡처는 제목만 남기고 숫자는 원본 엑셀에서 읽습니다.")
 
 
@@ -258,7 +258,7 @@ def _docs(D, q):
                             ("다른 파일과 날짜 겹침(최근 파일 사용)" if r["n"] and not r["used"] else "")), axis=1)
         st.markdown("**읽은 파일**")
         st.dataframe(F[["file", "who", "n", "used", "수정", "상태"]].rename(columns={"file": "파일", "who": "담당자", "n": "날짜 수", "used": "화면에 쓴 날짜"}),
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, **C.st_full())
     st.caption("한글(.hwp)은 글자만 읽습니다. 50MB 넘는 파일(사진이 많이 든 월 파일 등)은 복사 단계에서 빠집니다.")
 
 

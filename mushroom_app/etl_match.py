@@ -756,7 +756,7 @@ def _offset_pairs(U, days=7):
     if U is None or U.empty or "문제" not in U:
         return U
     pat = r"명세표 금액 다름\(([+-][\d,]+)원\)"
-    X = U[U["문제"].astype(str).str.contains(pat, regex=True)].copy()
+    X = U[U["문제"].astype(str).str.contains(r"명세표 금액 다름\([+-][\d,]+원\)", regex=True)].copy()      # 묶음 없는 식으로 찾는다(묶음이 있으면 pandas 가 갱신 때마다 경고를 찍는다, v1.60.0)
     if X.empty:
         return U
     X["_d"] = X["문제"].astype(str).str.extract(pat)[0].str.replace(",", "").astype(float)

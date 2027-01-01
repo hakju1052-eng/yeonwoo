@@ -2053,14 +2053,65 @@ def source_dir():
     return None
 
 
-def run(progress=print, today=None):
-    """앱·etl_cli 에서 부르는 진입점. 원본이 없으면 0."""
+
+
+
+def _src_sig(src, today):
+    """원본 폴더의 엑셀·한글 파일 (경로, 크기, 수정시각) + 기준 날짜 + 이 코드의 수정시각 — 하나라도 다르면 다시 읽는다 (v1.60.0)."""
+    rows = []
+    for root, _dirs, names in os.walk(src):
+        for n in names:
+            ext = os.path.splitext(n)[1].lower()
+            if n.startswith('~$') or not (ext.startswith('.xls') or ext == '.hwp'):
+                continue                                # 읽는 것은 엑셀·한글뿐 — 복사 기록(_copy_log.txt)처럼 갱신 때마다 바뀌는 파일과 엑셀 임시 파일(~$)은 뺀다
+            q = os.path.join(root, n)
+            try:
+                st = os.stat(q)
+            except OSError:
+                continue
+            rows.append([os.path.relpath(q, src), st.st_size, int(st.st_mtime)])
+    rows.sort()
+    try:
+        code = int(os.path.getmtime(__file__))
+    except OSError:
+        code = 0
+    return {'today': ymd(today), 'code': code, 'src': src, 'files': rows}
+
+
+def run(progress=print, today=None, force=False):
+    """앱·etl_cli 에서 부르는 진입점. 원본이 없으면 0.
+    원본 폴더가 지난번 읽었을 때와 똑같으면(파일 이름·크기·수정시각, 날짜, 코드) 다시 읽지 않고 '마지막 갱신' 시각만 고친다 (v1.60.0 —
+    갱신 때마다 40초씩 전부 다시 읽던 것). 화면의 '지금 다시 읽기'는 force=True 로 늘 다시 읽는다."""
     from . import config as C
     src = source_dir()
     if not src:
         progress('반가공: 원본 폴더 없음 (copy_banagong.bat 로 Downloads\\반가공자료 를 먼저 만드세요)')
         return 0
-    n = build(src, C.BANAGONG_CACHE, today, progress)
+    today = today or dt.date.today()
+    out = C.BANAGONG_CACHE
+    sigp = os.path.join(out, '_build.sig')              # .json 이 아니어야 화면(page_banagong)이 문서로 읽지 않는다
+    sig = None
+    try:
+        sig = _src_sig(src, today)
+        if not force and all(os.path.exists(os.path.join(out, n + '.json')) for n in DOC_FILES):
+            with open(sigp, encoding='utf-8') as f:
+                saved = json.load(f)
+            mp = os.path.join(out, 'meta__info.json')
+            with open(mp, encoding='utf-8') as f:
+                meta = json.load(f)
+            if saved == sig and not meta.get('errors'):      # 지난번에 못 읽은 자료가 있었으면 다시 읽어 본다
+                meta['updatedAt'] = dt.datetime.now().strftime('%Y-%m-%d %H:%M')
+                _write_json(mp, meta)
+                progress(f'반가공: 원본이 그대로라 다시 읽지 않음 ({len(sig["files"])}개 파일 확인)')
+                return len(DOC_FILES)
+    except Exception:
+        pass                                            # 서명을 못 만들거나 못 읽으면 전처럼 다시 읽는다
+    n = build(src, out, today, progress)
+    try:
+        if sig is not None:
+            _write_json(sigp, sig)
+    except Exception:
+        pass
     progress(f'반가공: {src} → {C.BANAGONG_CACHE} ({n}개 문서)')
     return n
 

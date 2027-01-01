@@ -2,7 +2,7 @@
 """경영 자료 묶음 — 경리 자료·팩스·입금·3단 대조를 한 번에 계산해 디스크에 저장 (v1.27.1)
 
 계산(etl_match.match·unified·fill_by_ledger 등)에 20초 넘게 걸려 화면에서 매번 하면 앱이 느려진다.
-→ 원본(경리 엑셀·app_cache parquet·팩스 index.json·가계부 입금)의 수정시각으로 서명을 만들고, 서명이 같으면
+→ 원본(경리 엑셀·app_cache 의 일지·팩스·입금 parquet·팩스 index.json·가계부 입금)의 수정시각으로 서명을 만들고, 서명이 같으면
   app_cache\\office_bundle.pkl 을 그대로 읽는다(1초 안). 갱신(etl_cli 09:00·15:00)과 팩스 판독 뒤에 미리 계산해 두면
   화면에서는 기다릴 일이 없다. 서명이 다르면(자료가 바뀌면) 그때만 다시 계산한다.
 """
@@ -25,6 +25,10 @@ def signature():
     """자료 원본들의 (이름, 수정시각) — 하나라도 바뀌면 다시 계산"""
     sig = [("version", getattr(C, "VERSION", ""))]            # 앱이 올라가면(계산 규칙이 바뀌었을 수 있음) 다시 계산
     for f in glob.glob(os.path.join(C.CACHE_DIR, "*.parquet")):
+        # 유니팜 환경(env_*)·살균솥(retort_*)·날씨(weather_*) 표는 갱신 때마다 바뀌지만 경영 자료 계산은 읽지 않는다.
+        # 서명에 넣어 두었더니 갱신할 때마다(하루 5번) 4분씩 다시 계산했다 → 뺀다 (v1.60.0). 일지·팩스·입금 표가 바뀌면 전처럼 다시 계산한다.
+        if os.path.basename(f).startswith(("env_", "retort_", "weather_")):
+            continue
         sig.append((os.path.basename(f), _mt(f)))
     sig.append(("fax/index.json", _mt(os.path.join(C.CACHE_DIR, "fax", "index.json"))))
     sig.append(("talk/index.json", _mt(os.path.join(C.CACHE_DIR, "talk", "index.json"))))      # 톡방 출하지시서 (v1.33.0)

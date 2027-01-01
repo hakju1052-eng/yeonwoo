@@ -6,6 +6,104 @@ import pandas as pd
 from . import config as C
 from . import etl_env, etl_logs, etl_retort
 
+
+# ───────────────────────── 같은 자료로 같은 계산을 되풀이하지 않기 (v1.60.0) ─────────────────────────
+# 이상 감시·공정 표·배치 보고서·재고 대사가 저마다 ss_batches()·loads_with_cycles()·paengi_chain() 같은 밑계산을 다시 불러,
+# 자료가 한 번 들어올 때마다 같은 계산을 3~5번씩 했다(2027-01-01 점검: 미리 계산 100초 가운데 절반).
+# _memo 를 붙인 함수는 읽는 자료가 그대로인 동안 결과를 붙들어 두었다가 그대로 돌려준다(받는 쪽이 고쳐도 원본이 안 바뀌게 매번 새로 풀어서 준다).
+#   _memo("all")  캐시 폴더의 parquet·json 이 하나라도 바뀌면 다시 계산 — 유니팜 환경·살균솥 기록을 읽는 함수
+#   _memo("logs") 일지 parquet(logs_*·날씨 등)·업무일지 내용·전환 표가 바뀔 때만 다시 계산 — 환경·살균솥 기록을 읽지 않는 함수.
+#                 환경 자료만 들어온 갱신(하루 대부분)에는 다시 계산하지 않는다.
+# 날이 바뀌면 둘 다 다시 계산한다(오늘 날짜를 쓰는 계산이 있어서). 화면에 나오는 값은 전과 같다. 끄려면 config.MEMO = False.
+import os as _os, threading as _threading, functools as _functools, datetime as _datetime, hashlib as _hashlib, pickle as _pickle
+
+_MEMO = {}                     # 함수 이름 → (자료 서명, {인자: 결과를 pickle 로 묶은 것})
+_MEMO_LOCKS = {}
+_MEMO_GUARD = _threading.Lock()
+_WL_HASH = {}                  # 업무일지 json (수정시각, 크기) → 내용 지문
+
+
+def _worklog_mark(path, st):
+    """업무일지 캐시는 갱신 때마다 '갱신 시각'만 바뀐 채 다시 쓰인다 → 그 줄을 뺀 내용의 지문으로 바뀌었는지 본다."""
+    k = (st.st_mtime_ns, st.st_size)
+    if _WL_HASH.get("k") != k:
+        with open(path, "rb") as fh:
+            b = fh.read()
+        head = re.sub(rb'"updated":\s*"[^"]*"', b"", b[:300])
+        _WL_HASH.clear()
+        _WL_HASH.update(k=k, h=_hashlib.md5(head + b[300:]).hexdigest())
+    return _WL_HASH["h"]
+
+
+def _data_sig(scope="all"):
+    """자료 서명. all = 캐시 폴더 바로 아래 parquet·json 의 (이름, 수정시각, 크기). logs = 그중 유니팜 환경(env_*)·살균솥(retort_*) parquet 와
+    상태 기록 json 을 뺀 것 + 업무일지는 내용 지문. 둘 다 전환 표(crop_switch.json)와 오늘 날짜를 더한다."""
+    sig = []
+    try:
+        with _os.scandir(C.CACHE_DIR) as it:
+            for e in it:
+                n = e.name
+                if not n.endswith((".parquet", ".json")) or not e.is_file():
+                    continue
+                s = e.stat()
+                if scope == "logs":
+                    if n.endswith(".parquet"):
+                        if n.startswith(("env_", "retort_")):
+                            continue
+                    elif n == "worklog.json":
+                        sig.append((n, s.st_size, _worklog_mark(e.path, s)))
+                        continue
+                    else:
+                        continue
+                sig.append((n, s.st_mtime_ns, s.st_size))
+    except OSError:
+        pass
+    try:
+        s = _os.stat(C.CROP_SWITCH_FILE)
+        sig.append(("crop_switch", s.st_mtime_ns, s.st_size))
+    except (OSError, AttributeError, TypeError):
+        pass
+    return (scope, _datetime.date.today().isoformat(), tuple(sorted(sig)))
+
+
+def _memo(scope="all"):
+    def deco(fn):
+        name = fn.__name__
+
+        @_functools.wraps(fn)
+        def inner(*a, **k):
+            if not getattr(C, "MEMO", True):
+                return fn(*a, **k)
+            try:
+                key = (a, tuple(sorted(k.items())))
+                hash(key)
+            except TypeError:                           # 표(DataFrame)를 넘겨받은 호출은 그대로 계산
+                return fn(*a, **k)
+            with _MEMO_GUARD:
+                lock = _MEMO_LOCKS.setdefault(name, _threading.RLock())
+            with lock:                                  # 같은 계산을 두 곳에서 동시에 하지 않게(뒤에 온 쪽은 기다렸다 받아 간다)
+                try:
+                    sig = _data_sig(scope)
+                except Exception:
+                    return fn(*a, **k)
+                hit = _MEMO.get(name)
+                if hit and hit[0] == sig and key in hit[1]:
+                    return _pickle.loads(hit[1][key])
+                r = fn(*a, **k)
+                try:
+                    blob = _pickle.dumps(r, protocol=_pickle.HIGHEST_PROTOCOL)
+                except Exception:
+                    return r
+                if not hit or hit[0] != sig:
+                    hit = (sig, {})
+                    _MEMO[name] = hit
+                if len(hit[1]) < 16:
+                    hit[1][key] = blob
+                return r
+        return inner
+    return deco
+
+
 ENV_COLS = ["temp", "hum", "co2", "sp_temp", "sp_hum", "sp_co2", "heat", "cool", "humid", "dehum", "co2r",
             "run", "temp_min", "temp_max", "temp_sd", "err", "track_err", "reset_n", "day_last", "가습주기"]
 
@@ -572,6 +670,7 @@ def defect_daily(kind="균긁기"):
     return D
 
 
+@_memo("logs")
 def paengi_chain():
     """권지 일지 기준 사슬: 접종 → 균긁기(발이실 입상) → 권지(생육실 입실) → 수확."""
     K = _paengi_kwonji()
@@ -915,6 +1014,7 @@ def cult_env_monthly(env=None):
 
 
 # ───────────────────────── 새송이 ─────────────────────────
+@_memo("logs")
 def ss_batches():
     ev = ss_events_clean()                 # 팽이로 바뀐 방의 전환일 이후 입상·작업은 뺀다 (v1.40.0)
     daily = ss_daily_clean()
@@ -1381,6 +1481,7 @@ def cost_monthly():
 LEDGER_KEY = {"팽이": ["spec", "grade", "cust"], "새송이": ["name", "spec", "grade", "cust"]}
 
 
+@_memo("logs")
 def stock_recon(crop):
     """입출고 원장 대사. 반환: (월별표, 월초조정 상세, 일별 음수잔고, 무가출고)
     월별표: 기초재고·입고·출고·계산기말 = 기초+입고−출고, 다음달기초, 월초조정 = 다음달기초 − 계산기말(실사·정정분), 기말재고일수."""
@@ -1654,6 +1755,7 @@ def _txt(s):
     return s.astype(object).where(s.notna(), "").astype(str).replace({"None": "", "nan": "", "NaT": ""}).str.strip()
 
 
+@_memo("logs")
 def repairs(with_worklog=True):
     """수리 기록 한 줄 = 수리 한 건 (기계수리.xlsx 구역 시트·일백 시트 + 가습기 수리내역 + 업무일지에서 찾은 수리). 날짜순.
     장소 = 방·장비(쉼표로 여러 개), 방 = 환경 기록의 방 이름(쉼표로 여러 개, 못 찾으면 빈칸).
@@ -2242,6 +2344,7 @@ def equip_rooms(C_, group, n_cycles=1, end=None):
 
 
 # ───────────────────────── 종균·액탱크 ─────────────────────────
+@_memo("all")
 def tank_batches():
     """액탱크 배치 하나당 한 줄: 종균 관리 대장(계통·세대·pH·접종일) + 배양실 작업 일지(사용 시 pH·배지·비고)
     + 살균솥 액탱크 사이클(솥·2차유지·F0) + 균긁기 결과(불량률) + 팽이 사슬(병당중량·QC)."""
@@ -3096,6 +3199,7 @@ def loads_daily(L):
     return D
 
 
+@_memo("all")
 def loads_with_cycles():
     """재배 관리자 종합관리의 솥 단위 입병 기록(loads_all — 정규철 재배관리 + 권석현 재배일보)에 같은 날·같은 살균기의 살균 사이클을 붙인다.
     한 살균기가 하루 두 번 돌면 입병 종료 시각 뒤에 시작한 사이클 중 가장 가까운 것을 짝짓는다."""
@@ -3142,7 +3246,13 @@ def paengi_batch_pots(L, ipsang, balsil):
         return pd.DataFrame(), pd.DataFrame()
     P = L[L.crop == "팽이"].copy()
     P["발이실n"] = P["발이실"].map(_balsil_no)
-    ev = P[(pd.to_datetime(P["균긁기일"]) == pd.Timestamp(ipsang)) & (P["발이실n"] == balsil)].copy()
+    return _batch_pots(P, pd.to_datetime(P["균긁기일"]), ipsang, balsil)
+
+
+def _batch_pots(P, d, ipsang, balsil):
+    """paengi_batch_pots 의 본체. P = 팽이 솥 기록(발이실n 열 있음), d = P 의 균긁기일(날짜형).
+    loads_stage_for_paengi 는 배치 600여 개마다 이 함수를 부르므로, 표 복사·발이실 번호 풀이를 한 번만 하고 여기로 바로 온다 (v1.60.0)."""
+    ev = P[(d == pd.Timestamp(ipsang)) & (P["발이실n"] == balsil)].copy()
     if ev.empty:
         return pd.DataFrame(), pd.DataFrame()
     contrib = ev.groupby("입병일")["입상수량"].sum()
@@ -3164,7 +3274,7 @@ def loads_stage_for_paengi(K):
     P["_d"] = pd.to_datetime(P["균긁기일"])
     rows = []
     for _, b in K.iterrows():
-        pots, ev = paengi_batch_pots(P, b["입상일"], b["발이실"])
+        pots, ev = _batch_pots(P, P["_d"], b["입상일"], b["발이실"])
         if pots.empty:
             continue
         w = pots["기여비율"].fillna(0)
@@ -3418,6 +3528,7 @@ def sterilization_delays(P, L=None, CY=None):
     return pd.DataFrame(rows)
 
 
+@_memo("all")
 def process_alerts(d1, d2, E=None, L=None):
     """냉각·살균·접종 공정 경고 (d1~d2 날짜, 양끝 포함): 냉각 느림 / 냉각실 과냉(낮음, v1.54.2 부터 기본 꺼짐) / 살균 지연(입병 끝→살균 시작, 승온 늦음) / 접종 배지온도.
     반환 DataFrame [날짜, 분류, 방, 내용, 값, 심각도]"""

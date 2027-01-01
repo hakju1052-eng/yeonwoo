@@ -1230,7 +1230,7 @@ class StDoc:
         if red_rows:
             rr = set(red_rows)
             d = d.style.apply(lambda row: ["color:#e34948;font-weight:600;background-color:#fdf0ef" if row.name in rr else "" for _ in row], axis=1)
-        self.st.dataframe(d, hide_index=True, use_container_width=True, height=38 + 35 * min(len(df), max_rows) + 3)
+        self.st.dataframe(d, hide_index=True, **C.st_full(), height=38 + 35 * min(len(df), max_rows) + 3)
 
     def chart(self, draw, h=2.1, title=None, alt=None):
         if title:
@@ -1239,17 +1239,17 @@ class StDoc:
             try:
                 charts = alt()
                 if len(charts) == 1:
-                    self.st.altair_chart(charts[0], use_container_width=True)
+                    self.st.altair_chart(charts[0], **C.st_full())
                 else:
                     for c, ch in zip(self.st.columns(len(charts)), charts):
-                        c.altair_chart(ch, use_container_width=True)
+                        c.altair_chart(ch, **C.st_full())
                 return
             except Exception:
                 pass
         fig = plt.figure(figsize=(10, max(2.2, h * 1.25)))
         fig.patch.set_facecolor("white")
         draw(fig, [0.05, 0.16, 0.93, 0.76])
-        self.st.pyplot(fig, use_container_width=True); plt.close(fig)
+        self.st.pyplot(fig, **C.st_full("pyplot")); plt.close(fig)
 
     def issues(self, items, ok_text="특이사항 없음"):
         if not items:

@@ -49,7 +49,7 @@ def main():
             c_ti.markdown(f"### 경영 자료")
         else:
             st.markdown("### 📊 경영 자료")
-        st.link_button("← 통합관리 시스템으로", main_url(), use_container_width=True)
+        st.link_button("← 통합관리 시스템으로", main_url(), **C.st_full("link_button"))
         st.caption("경영 자료는 따로 떠 있는 화면입니다(본 앱이 느려지지 않게). 계정·로그인은 본 앱과 같습니다.")
         if not me.get("무인증"):
             st.divider(); auth.sidebar_box()

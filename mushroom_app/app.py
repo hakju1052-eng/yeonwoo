@@ -279,7 +279,7 @@ def batch_report_box(ver, bid, preview=True, where="dossier", basis="같은 계�
             if r["issues"]:
                 st.caption("이슈 " + " · ".join(f"{st_}: {len([1 for a, _ in r['issues'] if a == st_])}건" for st_ in dict.fromkeys(a for a, _ in r["issues"])))
             for png in r.get("pngs", []):
-                st.image(png, use_container_width=True)
+                st.image(png, **_FULL)
             st.caption(f"{r['pages']}쪽 · 화면은 미리보기이고, 인쇄나 보관은 'PDF 내려받기'로 받은 파일을 쓰세요.")
         else:
             st.caption(f"A4 {r['pages']}쪽으로 만들었습니다. 'PDF 내려받기'로 받아서 인쇄하거나 보관하세요.")
@@ -2912,11 +2912,11 @@ def page_users(ver, me):
                     st.success(f"{who} 비밀번호를 바꿨습니다."); st.rerun()
             c1, c2 = st.columns(2)
             newrole = c1.selectbox("등급", auth.ROLES, index=auth.ROLES.index(cur) if cur in auth.ROLES else auth.ROLES.index(auth.STAFF), key="u_role")
-            if c1.button("등급 바꾸기", use_container_width=True):
+            if c1.button("등급 바꾸기", **_FULL):
                 err = auth.set_role(who, newrole, me["id"])
                 (st.error(err) if err else (st.success(f"{who} → {newrole}"), st.rerun()))
             if auth.is_locked(who):
-                if c2.button("잠금 풀기", use_container_width=True, type="primary"):
+                if c2.button("잠금 풀기", **_FULL, type="primary"):
                     auth.unlock(who); auth.log_change(me["id"], f"잠금 해제 {who}"); st.rerun()
             else:
                 c2.caption("잠겨 있지 않습니다.")
@@ -3026,16 +3026,16 @@ def _ai_dialog(ctx, role, ver):
                 st.markdown(_ai_run(pend, ctx, role, ver))
     with st.form("_ai_more", clear_on_submit=True):
         more = st.text_input("이어서 물어보기", placeholder="예: 그럼 같은 달 다른 방은 어땠어?")
-        go = st.form_submit_button("보내기", type="primary", use_container_width=True)
+        go = st.form_submit_button("보내기", type="primary", **C.st_full("form_submit_button"))
     if go and more.strip():
         st.session_state["_ai_pending"] = more.strip()
         st.rerun()
     c1, c2 = st.columns(2)
-    if c1.button("대화 지우기", use_container_width=True):
+    if c1.button("대화 지우기", **_FULL):
         st.session_state.ai_msgs, st.session_state.ai_view = [], []
         st.session_state.pop("_ai_open", None)
         st.rerun()
-    if c2.button("닫기", use_container_width=True):
+    if c2.button("닫기", **_FULL):
         st.session_state.pop("_ai_open", None)
         st.rerun()
 

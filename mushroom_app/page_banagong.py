@@ -77,7 +77,7 @@ def render(me=None):
                 if do_copy:
                     ok, msg = _copy_now()
                     msgs.append(msg)
-                n = etl_banagong.run(progress=lambda m: msgs.append(m))
+                n = etl_banagong.run(progress=lambda m: msgs.append(m), force=True)     # 손으로 누른 것은 늘 다시 읽는다 (v1.60.0)
                 msgs.append(f"{time.time() - t0:.0f}초")
             _load.clear()
             st.session_state["bng_msgs"] = msgs

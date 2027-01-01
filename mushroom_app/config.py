@@ -4,7 +4,7 @@ import os
 
 APP_NAME = "통합관리 시스템"          # 2026-10-08 스마트팜 분석 시스템 → 통합관리 시스템 (반가공 현황까지 함께 보므로)
 APP_AUTHOR = "phj"
-VERSION = "1.59.0"
+VERSION = "1.60.0"
 SUPER_ADMINS = ("박학주",)          # 최고관리자(계정 관리) — 최고관리자가 한 명도 없을 때 이 계정을 자동으로 올린다(auth.ensure_super, v1.44.0)
 # 최고관리자 전용 메뉴가 읽는 바깥 자료 (v1.44.0). HOME 은 아래에서 정해지므로 여기서는 직접 구한다.
 ASSET_APP_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "자산분석")                                   # '자산 분석' — 그 폴더의 asset_app.py 를 그대로 돌린다(page_asset)
@@ -272,3 +272,33 @@ BANAGONG_CACHE = os.path.join(CACHE_DIR, "banagong")           # 화면용 JSON
 TALK_DIR = os.path.join(DATA_DIR, "톡클라우드")
 TALK_CACHE = os.path.join(CACHE_DIR, "talk")
 BANAGONG_COPY_BAT = os.path.join(HOME, "Downloads", "copy_banagong.bat")
+
+
+# ───────────── Streamlit 요소를 화면 폭에 맞추는 인자 (v1.60.0) ─────────────
+# 새 Streamlit 은 width="stretch" 를 쓰고 use_container_width 는 없어질 예정이다(쓸 때마다 경고가 앱 기록에 찍혀 기록의 절반을 차지했다).
+# kind "table"(dataframe·altair_chart·image)은 1.47 이상이면 새 인자. 그 밖(요소 이름 "button"·"form_submit_button"·"link_button"·"pyplot")은
+# 그 함수에 width 인자가 있을 때만 새 인자를 쓰고 없으면 옛 인자를 쓴다 — Streamlit 버전이 달라도 화면이 깨지지 않게.
+_ST_FULL = {}
+
+
+def st_full(kind="table"):
+    if kind in _ST_FULL:
+        return _ST_FULL[kind]
+    old, new = {"use_container_width": True}, {"width": "stretch"}
+    try:
+        import inspect
+        import re as _re
+        import streamlit as _st
+        if kind == "table":
+            out = new if tuple(int(x) for x in _re.findall(r"\d+", _st.__version__)[:2]) >= (1, 47) else old
+        else:
+            out = new if "width" in inspect.signature(getattr(_st, kind)).parameters else old
+    except Exception:
+        out = old
+    _ST_FULL[kind] = out
+    return out
+
+
+# 같은 자료로 같은 밑계산을 되풀이하지 않기(analysis._memo). 문제가 생기면 False 로 끈다 (v1.60.0)
+MEMO = True
+
